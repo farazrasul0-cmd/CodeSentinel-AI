@@ -2,14 +2,12 @@
 
 import hashlib
 import hmac
+import secrets
 
 import pytest
 
 from app.infrastructure.github.pr_commenter import MockGitHubPRClient
 from app.infrastructure.github.webhook_handler import GitHubWebhookHandler
-
-
-import secrets
 
 
 def test_webhook_signature_verification_success():
