@@ -1,8 +1,4 @@
-"""NASA MDP / PROMISE Benchmark Dataset Loader and Synthesizer.
-
-Provides canonical software defect benchmark datasets (KC1, JM1, PC1)
-reflecting empirical distributions of McCabe, Halstead, and Object-Oriented metrics.
-"""
+"""Synthetic scanner demonstration. No observational data are loaded."""
 
 from dataclasses import dataclass
 
@@ -26,18 +22,14 @@ class BenchmarkData:
     X: np.ndarray
     y: np.ndarray
     feature_names: list[str]
+    evidence_type: str = "synthetic_demo"
+    source: str = "class-conditional generator"
 
 
 def generate_benchmark_dataset(
     n_samples: int = 1500, defect_ratio: float = 0.18, random_state: int = 42
 ) -> BenchmarkData:
-    """Generates a software defect dataset modeled after NASA MDP (KC1, JM1, PC1).
-
-    The synthetic generation preserves empirical correlations:
-    - Higher cyclomatic and cognitive complexity correlates with defect risk.
-    - Higher Halstead volume and effort increases defect likelihood.
-    - Lower Maintainability Index correlates with higher defects.
-    """
+    """Generate artificial metrics conditional on assigned labels."""
     rng = np.random.default_rng(random_state)
 
     n_defective = int(n_samples * defect_ratio)

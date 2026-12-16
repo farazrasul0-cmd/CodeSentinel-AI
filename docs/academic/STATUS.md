@@ -1,13 +1,9 @@
 # Academic project status
 
-**Phase 01 · PASS · 16 December 2026**
+**Phase 02 · PASS · 17 December 2026**
 
-Local branch `academic/web-data-mining` · Base `967613fe944d21ba6088d10629ec192a8893d8ff`
+The local branch `academic/web-data-mining` continues from the accepted [Phase 01](phases/01.md) commit `51a2f7a25b0fd0d7c155bb4a3959e0f4eae97f9e`. The local baseline now passes 72 backend and 9 frontend tests. The stored score, UI and recomputation agree at 51.7 for the scanner regression sample.
 
-The local baseline is ready for review. The full backend suite passed 64 tests, including 55 unit and 9 integration tests. The CI selection covers 61 of the 64. TypeScript, 6 Vitest tests and the production build also passed. A real local scan completed, and the scorecard and three exports matched the original checkout under compatible dependencies.
+[Decisions](DECISIONS.md) · [Evidence register](EVIDENCE.md) · [Execution record](phases/02.md)
 
-[Decisions](DECISIONS.md) · [Verification commands, limitations and file inventory](phases/01.md) · [Python constraints](../../backend/constraints-py312.txt) · [Frontend lockfile](../../frontend/package-lock.json)
-
-The handoff includes the local commit in an incremental Git bundle, a review patch, command logs, three screenshots and fixture exports. Use `git log -1 --format=%H -- docs/academic/phases/01.md` at this checkpoint for the phase commit. No remote run was triggered. Native Windows execution remains unverified.
-
-**Next decision** — Review Phase 01 and explicitly authorize Phase 02 before beginning evidence separation. The two existing score displays differ on the same fixture. Preserve the distinction when interpreting screenshots. No research results exist yet.
+No empirical results exist. Review the Phase 02 bundle and patch. Phase 03 requires explicit approval. No data acquisition has started.

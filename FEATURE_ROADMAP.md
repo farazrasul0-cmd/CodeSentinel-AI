@@ -26,7 +26,7 @@
 
 - [x] **Phase 4: ML Defect Prediction Engine**
   - 9-dimensional metric vectorizer from AST features.
-  - Calibrated tabular classifier (`defect_model_v1.joblib`) with sub-5ms inference latency.
+  - Synthetic demo classifier with uncalibrated file risk scores.
   - TreeSHAP local explainability engine computing Shapley attributions ($\phi_i$), factor percentages, and actionable advice.
   - Defect risk tiers (`CRITICAL`, `HIGH`, `MODERATE`, `LOW`) and frontend waterfall visualizations.
 
@@ -41,8 +41,8 @@
   - Multi-pillar mathematical quality scoring algorithm ($S_{\text{maint}}, S_{\text{sec}}, S_{\text{arch}}, S_{\text{test}}$) and composite $\text{RQI}$ letter grade ($A–F$).
   - False-positive deduction protection safeguarding security scores from benign test flags.
   - Prioritized actionable remediation roadmap ranking highest-leverage refactorings.
-  - Empirical research benchmark testbed validating **RQ1** ($F_1 = 1.000$), **RQ2** ($\text{Recall@Top20\%LOC} = 80\%$), and **RQ3** ($\text{FPSR} = 100\%$).
-  - Recharts 5-axis Radar Chart component overlaying codebase quality against industry benchmarks.
+  - Fixture statistics and an explicitly labeled oracle illustration.
+  - Recharts 5-axis Radar Chart component overlaying codebase quality against illustrative reference values.
 
 - [x] **Phase 7: End-to-End Integration & Reporting Export**
   - OASIS SARIF v2.1.0 exporter for native GitHub Code Scanning ingestion.

@@ -1,6 +1,6 @@
 """Radar Scorecard and Historical Trends Endpoints."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -38,19 +38,7 @@ async def get_report_scorecard(
             detail=f"Analysis report {report_id} not found",
         )
 
-    # Extract metadata components
-    circular_deps = None
-    if report.summary_metadata and isinstance(report.summary_metadata, dict):
-        circular_deps = report.summary_metadata.get("circular_dependencies")
-
-    # Run multi-dimensional scoring engine
-    scorecard = ScoringService.calculate_scores(
-        file_metrics=report.file_metrics,
-        issues=report.issues,
-        reviews=report.review_comments,
-        circular_dependencies=circular_deps,
-        defect_predictions=report.defect_predictions,
-    )
+    scorecard = ScoringService.for_report(report)
 
     radar_points = [
         RadarAxisPoint(
@@ -88,6 +76,9 @@ async def get_report_scorecard(
 
     return RadarScorecardResponse(
         report_id=report.id,
+        scoring_version=ScoringService.VERSION,
+        stored_version=(report.summary_metadata or {}).get("scoring_version", "unverified_legacy"),
+        model_provenance=(report.summary_metadata or {}).get("model", {"evidence_type": "unverified_legacy"}),
         overall_score=scorecard.overall_score,
         grade=scorecard.grade,  # type: ignore[arg-type]
         radar_data=radar_points,
@@ -95,7 +86,7 @@ async def get_report_scorecard(
         technical_debt_minutes=scorecard.technical_debt_minutes,
         recommendations=recommendations,
         false_positives_suppressed=scorecard.false_positives_suppressed,
-        calculated_at=report.updated_at or datetime.utcnow(),
+        calculated_at=datetime.now(UTC),
     )
 
 

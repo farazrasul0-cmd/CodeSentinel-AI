@@ -10,6 +10,7 @@ from typing import Any
 
 from app.api.v1.schemas.review import CodeReviewFinding, FindingCategoryEnum
 from app.domain.enums import CommentStatus, FindingCategory, FindingSeverity
+from app.infrastructure.db.models.analysis_report import AnalysisReport
 from app.infrastructure.db.models.file_metric import FileMetric
 from app.infrastructure.db.models.issue import Issue
 from app.infrastructure.db.models.review_comment import ReviewComment
@@ -31,7 +32,17 @@ class QualityScorecard:
 
 
 class ScoringService:
-    """Multi-Dimensional Quality Scoring Engine implementing academic and industry formulas."""
+    """Multi-Dimensional Quality Scoring Engine implementing project heuristic weights."""
+
+    VERSION = "scanner-heuristic-v2"
+
+    @staticmethod
+    def for_report(report: AnalysisReport) -> QualityScorecard:
+        return ScoringService.calculate_scores(
+            file_metrics=report.file_metrics, issues=report.issues,
+            reviews=report.review_comments, defect_predictions=report.defect_predictions,
+            circular_dependencies=(report.summary_metadata or {}).get("circular_dependencies"),
+        )
 
     @staticmethod
     def calculate_scores(
@@ -245,7 +256,7 @@ class ScoringService:
             + (0.15 * testing)
         )
 
-        grade = ScoringService._assign_grade(overall)
+        grade = ScoringService._assign_grade(round(overall, 1))
 
         # ---------------------------------------------------------------------
         # 8. Radar Chart Data & Pillar Breakdown
@@ -266,7 +277,7 @@ class ScoringService:
                 "weighted_contribution": round(0.35 * security, 1),
                 "grade": ScoringService._assign_grade(security),
                 "benchmark_percentile": ScoringService._calculate_percentile(security, 85.0),
-                "summary": f"{len(validated_sec_issues)} active security findings; {false_positives_count} suppressed false alarms.",
+                "summary": f"{len(validated_sec_issues)} active security findings; {false_positives_count} review overrides.",
             },
             {
                 "name": "Maintainability",
@@ -337,8 +348,8 @@ class ScoringService:
 
     @staticmethod
     def _calculate_percentile(score: float, baseline: float) -> float:
-        """Calculates approximate percentile ranking against baseline distribution."""
-        # Simple logistic approximation centered at baseline
+        """Heuristic index retained under the legacy percentile field."""
+        # Clipped linear offset from a fixed reference
         diff = score - baseline
         percentile = 50.0 + (diff * 1.5)
         return max(5.0, min(99.0, round(percentile, 1)))
@@ -382,7 +393,7 @@ class ScoringService:
                 candidates.append({
                     "pillar": "Architecture",
                     "title": f"Refactor Defect-Prone Module ({fp})",
-                    "description": f"Targeted refactoring for module with {int(prob * 100)}% defect probability identified by TreeSHAP.",
+                    "description": f"Targeted refactoring for module with {int(prob * 100)}% demo risk score from the scanner.",
                     "effort_minutes": 90,
                     "potential_score_impact": 12.0,
                     "priority_weight": 85,

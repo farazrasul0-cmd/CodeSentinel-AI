@@ -33,7 +33,7 @@ The platform uses a layered microservices-oriented topology combining static AST
          ▼                                 ▼                                 ▼
 [ Static Analysis Engine ]      [ ML Defect Prediction ]        [ LLM RAG Code Review Engine ]
 • Tree-sitter / Python AST      • CK Metric Extractor           • Grammar-Aware AST Chunker
-• McCabe Cyclomatic Complexity  • Calibrated Tabular Classifier • Hybrid Retriever (Dense + Sparse)
+• McCabe Cyclomatic Complexity  • Synthetic Demo Classifier • Hybrid Retriever (Dense + Sparse)
 • Halstead Software Science     • TreeSHAP Local Attributions   • Qdrant Vector DB Index
 • AST Security Scanner (CWE)    • Risk Tiers (CRITICAL to LOW)  • Structured Output Guardrails
 ```
@@ -43,7 +43,7 @@ The platform uses a layered microservices-oriented topology combining static AST
 ## 2. Architectural Principles
 
 1. **Decoupled Asynchronous Processing**:
-   The FastAPI web gateway remains 100% non-blocking. Heavy computation tasks (repository cloning, AST traversal, embedding indexing, ML defect classification, and LLM review calls) are dispatched through Celery queues with live progress streamed to clients via Server-Sent Events (SSE).
+   The standalone FastAPI server schedules background jobs locally. Heavy computation tasks (repository cloning, AST traversal, embedding indexing, ML defect classification, and LLM review calls) are dispatched through Celery queues with live progress streamed to clients via Server-Sent Events (SSE).
 2. **Hardened Sandbox Ingestion**:
    Untrusted Git repositories are cloned shallowly (`--depth 1`), `.git` hooks are disabled (`core.hooksPath=/dev/null`), and source code is analyzed strictly via AST parsing &mdash; **never dynamically imported or executed**.
 3. **Hybrid Triangulation Synthesis**:

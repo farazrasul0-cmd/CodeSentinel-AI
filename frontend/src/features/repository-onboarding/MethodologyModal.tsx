@@ -75,9 +75,9 @@ const MODAL_DATA: Record<FeatureModalKey, ModalContent> = {
     badge: "Machine Learning Subsystem",
     badgeColor: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
     icon: <BrainCircuit className="w-6 h-6 text-indigo-400" />,
-    subtitle: "Calibrated ensemble classifier with exact Shapley feature attributions",
+    subtitle: "Synthetic demonstration with exact Shapley feature attributions",
     overview:
-      "Leverages an ensemble Random Forest model trained on software engineering benchmarks (NASA MDP & PROMISE datasets) to forecast defect propensity before code enters production.",
+      "The scanner uses a demonstration Random Forest with synthetic inputs. Its risk scores are uncalibrated.",
     keyPoints: [
       {
         title: "Software Metric Extraction",
@@ -85,17 +85,17 @@ const MODAL_DATA: Record<FeatureModalKey, ModalContent> = {
       },
       {
         title: "Exact TreeSHAP Attribution (phi_i)",
-        desc: "Calculates game-theoretic Shapley values quantifying how each metric shifts the module's defect probability above or below the baseline.",
+        desc: "Calculates game-theoretic Shapley values quantifying how each metric shifts the model output above or below the baseline.",
       },
       {
         title: "Effort-Aware Concentration (RQ2)",
-        desc: "Proven 80% defect recall achieved by auditing only the top 20% of code lines flagged as high risk (4x cost-effectiveness multiplier).",
+        desc: "Review effort remains unmeasured. The fixture oracle uses known labels.",
       },
     ],
     technicalDetails: [
-      "Inference Latency: Sub-20ms per module via pre-trained defect_model_v1.joblib",
+      "Scanner demo artifact: defect_model_v1.joblib",
       "Risk Tiers: CRITICAL (>= 75%), HIGH (>= 50%), MODERATE (>= 25%), LOW (< 25%)",
-      "Local Explanations: Positive factors (increasing risk) and negative factors (reducing risk)",
+      "Local Explanations: Model associations only. No causal effects inferred.",
     ],
     referenceLink: {
       label: "TreeSHAP Research Paper (Lundberg et al., Nature MI)",
@@ -121,7 +121,7 @@ const MODAL_DATA: Record<FeatureModalKey, ModalContent> = {
       },
       {
         title: "False-Positive Elimination (RQ3)",
-        desc: "Cross-checks alerts against test mocks and fixture markers, achieving 100% false-positive suppression while preserving 100% of genuine CVE findings.",
+        desc: "Fixture markers inform heuristic filtering. Suppression and retention rates are unavailable.",
       },
     ],
     technicalDetails: [
@@ -141,11 +141,11 @@ const MODAL_DATA: Record<FeatureModalKey, ModalContent> = {
     icon: <Radar className="w-6 h-6 text-emerald-400" />,
     subtitle: "Multi-pillar quality calculation and radar benchmark visualization",
     overview:
-      "Aggregates AST complexity, static security, architectural coupling, and test coverage into a composite Repository Quality Index (RQI) calibrated to letter grades.",
+      "Aggregates AST complexity, static security, architectural coupling, and test coverage into a composite Repository Quality Index (RQI) mapped to letter grades.",
     keyPoints: [
       {
         title: "Mathematical Formula",
-        desc: "RQI = (0.30 x Maintainability) + (0.30 x Security) + (0.20 x Architecture) + (0.20 x Testing)",
+        desc: "RQI = (0.30 x Maintainability) + (0.35 x Security) + (0.20 x Architecture) + (0.15 x Testing)",
       },
       {
         title: "Tarjan Circular Dependency Detection",
@@ -153,7 +153,7 @@ const MODAL_DATA: Record<FeatureModalKey, ModalContent> = {
       },
       {
         title: "5-Axis Radar Benchmark",
-        desc: "Compares current codebase metrics against peer industry averages across Maintainability, Reliability, Security, Architecture, and Testing.",
+        desc: "Compares current codebase metrics against illustrative reference values across Maintainability, Reliability, Security, Architecture, and Testing.",
       },
     ],
     technicalDetails: [

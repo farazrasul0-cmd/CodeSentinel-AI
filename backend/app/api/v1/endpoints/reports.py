@@ -98,7 +98,7 @@ async def get_report_metrics(
 async def get_report_defects(
     report_id: str,
     risk_tier: RiskTier | None = Query(None, description="Filter by risk tier"),
-    min_probability: float | None = Query(None, ge=0.0, le=1.0, description="Minimum defect probability"),
+    min_probability: float | None = Query(None, ge=0.0, le=1.0, description="Minimum uncalibrated risk score"),
     file_path: str | None = Query(None, description="Filter by file path substring"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -118,7 +118,7 @@ async def get_report_defects(
     if file_path:
         predictions = [p for p in predictions if file_path.lower() in p.file_path.lower()]
 
-    # Sort descending by defect probability
+    # Sort descending by demo risk score
     predictions.sort(key=lambda p: p.defect_probability, reverse=True)
     return predictions[offset : offset + limit]
 
@@ -158,6 +158,9 @@ async def get_report_defects_summary(
     highest_pred = sorted_preds[0] if sorted_preds else None
 
     return DefectSummaryResponse(
+        evidence_type=(report.summary_metadata or {}).get("model", {}).get(
+            "evidence_type", "unverified_legacy"
+        ),
         total_files_analyzed=total,
         critical_count=critical_count,
         high_count=high_count,

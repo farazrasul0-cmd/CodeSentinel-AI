@@ -12,7 +12,7 @@ router = APIRouter(prefix="/benchmarks", tags=["Benchmarks"])
 
 @router.get("/experiments", response_model=BenchmarkSuiteResult)
 def run_benchmark_experiments() -> BenchmarkSuiteResult:
-    """Executes the academic benchmark suite evaluating RQ1, RQ2, and RQ3."""
+    """Returns fixture descriptions and a labeled oracle illustration."""
     evaluator = AcademicBenchmarkEvaluator(BENCHMARK_CORPUS)
     return evaluator.evaluate_all()
 
@@ -22,6 +22,7 @@ def get_benchmark_corpus() -> list[dict[str, Any]]:
     """Retrieves ground-truth labeled benchmark samples."""
     return [
         {
+            "evidence_type": "fixture_benchmark",
             "sample_id": s.sample_id,
             "file_path": s.file_path,
             "sloc": s.sloc,

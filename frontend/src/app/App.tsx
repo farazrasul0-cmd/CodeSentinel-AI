@@ -40,7 +40,7 @@ export const App: React.FC = () => {
 
   const handleOpenScorecard = () => {
     if (!activeReport) {
-      // If no report has been generated yet in this session, load the default verified report
+      // If no report has been generated yet in this session, load the default illustrative preset
       setActiveReport(DEMO_REPORTS["fastapi-realworld-example"]);
     }
     setActiveTab("scorecard");
@@ -118,7 +118,7 @@ export const App: React.FC = () => {
               }`}
             >
               <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden md:inline">Academic</span> Benchmarks
+              <span className="hidden md:inline">Fixture</span> Benchmarks
             </button>
 
             {/* GitHub External Link */}
@@ -164,7 +164,7 @@ export const App: React.FC = () => {
 
                 <div className="flex items-center gap-2 text-xs text-gray-400 font-mono">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  Live Scorecard Mode
+                  {activeReport?.id.startsWith("demo-report-") ? "Illustrative preset" : "Scanner scorecard"}
                 </div>
               </div>
 
@@ -181,7 +181,7 @@ export const App: React.FC = () => {
                   <Shield className="w-12 h-12 text-gray-500 mx-auto mb-3" />
                   <h3 className="text-gray-200 font-bold text-base mb-1">No Active Report Selected</h3>
                   <p className="text-xs text-gray-400 mb-6">
-                    Analyze a repository in the Scanner or load an empirical baseline report.
+                    Analyze a repository in the Scanner or load a demonstration report.
                   </p>
                   <button
                     type="button"
@@ -213,7 +213,7 @@ export const App: React.FC = () => {
                   CodeSentinel AI &mdash; Academic Research &amp; Software Quality Platform &copy; 2026
                 </p>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Multi-engine static analysis, TreeSHAP defect forecasting, and hybrid code review
+                  Multi-engine static analysis, TreeSHAP demo explanations, and hybrid code review
                 </p>
               </div>
             </div>

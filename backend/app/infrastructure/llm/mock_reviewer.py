@@ -123,7 +123,7 @@ class MockLLMReviewer(BaseLLMClient):
                     line_end=min(40, len(code.splitlines()) or 1),
                     ast_symbol="core_module",
                     issue_description=(
-                        f"Phase 4 ML predictor flagged module with {int(defect_prob * 100)}% defect probability. "
+                        f"Phase 4 ML predictor flagged module with {int(defect_prob * 100)}% demo risk score. "
                         "High cyclomatic complexity and elevated Halstead effort create dense cognitive friction prone to regression."
                     ),
                     remediation_advice="Decompose nested conditionals into early-return guard clauses or extract helper strategy classes.",
@@ -134,7 +134,7 @@ class MockLLMReviewer(BaseLLMClient):
                         original_code="# Nested monolithic branching block",
                         replacement_code="# Decomposed guard clauses with early returns",
                         unified_diff="@@ -1,1 +1,1 @@\n-# Monolithic block\n+# Refactored guard clauses",
-                        explanation="Flattens nesting to reduce cyclomatic complexity and risk probability.",
+                        explanation="Flattens nesting to reduce cyclomatic complexity.",
                     ),
                     triangulation_status=TriangulationStatusEnum.NEW_SEMANTIC_FINDING,
                     triangulation_rationale="Escalated by TreeSHAP risk profile despite clean static baseline.",

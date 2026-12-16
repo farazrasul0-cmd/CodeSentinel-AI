@@ -1,3 +1,4 @@
+import { evidenceLabel } from "../../shared/evidence";
 import React, { useState } from "react";
 import {
   Check,
@@ -75,7 +76,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               Export Quality Assessment Report
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Select standardized export formats for CI/CD ingestion, stakeholder review, or PR comments.
+              {evidenceLabel(report)}
             </p>
           </div>
           <button
