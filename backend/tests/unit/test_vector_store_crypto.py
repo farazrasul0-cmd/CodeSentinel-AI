@@ -1,7 +1,9 @@
 """Unit tests for Vector Store secure hashing and deterministic embeddings."""
 
 import math
+
 import numpy as np
+
 from app.infrastructure.rag.vector_store import FastCodeEmbedder
 
 
