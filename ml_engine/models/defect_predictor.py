@@ -1,69 +1,81 @@
-"""Machine Learning Defect Predictor Engine.
+"""Read-only scanner inference using a trusted local demo artifact."""
 
-Predicts software defect probability for source code modules using
-calibrated Random Forest tree ensembles trained on software metric benchmarks.
-"""
-
+from hashlib import sha256
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
 import joblib
 import numpy as np
-from sklearn.ensemble import RandomForestClassifier
 
-from ml_engine.data.nasa_promise_dataset import (
-    FEATURE_NAMES,
-    generate_benchmark_dataset,
-)
+from ml_engine.data.nasa_promise_dataset import FEATURE_NAMES
 
 # Default serialized model path
-SERIALIZED_MODEL_PATH = Path(__file__).resolve().parent.parent / "serialized" / "defect_model_v1.joblib"
+SERIALIZED_MODEL_PATH = (
+    Path(__file__).resolve().parent.parent / "serialized" / "defect_model_v1.joblib"
+)
 
 
 class DefectPredictor:
     """Random Forest software defect prediction engine."""
 
-    def __init__(self, model_path: Path | str | None = None) -> None:
-        self.feature_names = list(FEATURE_NAMES)
-        self.model_version = "rf-defect-v1.0"
-        self.model: RandomForestClassifier | None = None
-
-        target_path = Path(model_path) if model_path else SERIALIZED_MODEL_PATH
-        if target_path.exists():
-            self._load(target_path)
-        else:
-            self._train_and_persist(target_path)
-
-    def _load(self, path: Path) -> None:
-        """Loads serialized model weights."""
-        saved_data = joblib.load(path)
-        self.model = saved_data["model"]
-        self.model_version = saved_data.get("version", self.model_version)
-        self.feature_names = saved_data.get("feature_names", self.feature_names)
-
-    def _train_and_persist(self, path: Path | None = None) -> None:
-        """Trains baseline model on benchmark dataset and persists to disk."""
-        data = generate_benchmark_dataset(n_samples=2000, defect_ratio=0.18, random_state=42)
-        clf = RandomForestClassifier(
-            n_estimators=100,
-            max_depth=8,
-            min_samples_split=4,
-            class_weight="balanced",
-            random_state=42,
-        )
-        clf.fit(data.X, data.y)
-        self.model = clf
-
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            joblib.dump(
-                {
-                    "model": self.model,
-                    "version": self.model_version,
-                    "feature_names": self.feature_names,
-                },
-                path,
+    def __init__(
+        self, model_path: Path | str | None = None, *, mode: str = "demo"
+    ) -> None:
+        if mode != "demo":
+            raise ValueError(
+                "Empirical research model unavailable. Scanner supports demo mode only."
             )
+        path = Path(model_path) if model_path is not None else SERIALIZED_MODEL_PATH
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing scanner demo artifact: {path}")
+        digest = sha256(path.read_bytes()).hexdigest()
+        shipped = (
+            digest == "c666769811c6e4bcfe61ee877017ec3a35f7c604d22262d3ea5c850b02a93ee6"
+        )
+        saved = joblib.load(path)
+        self.model = saved["model"]
+        if (
+            saved.get("feature_names") != FEATURE_NAMES
+            or self.model.n_features_in_ != len(FEATURE_NAMES)
+            or list(self.model.classes_) != [0, 1]
+        ):
+            raise ValueError("Incompatible scanner feature order, width or classes")
+        self.feature_names = list(FEATURE_NAMES)
+        self.model_version = saved.get("version") or "unknown"
+        generated = (
+            self.model_version == "rf-demo-2500-v1"
+            and saved.get("evidence_type") == "synthetic_demo"
+            and saved.get("source") == "class-conditional generator"
+        )
+        self.provenance = {
+            "model_id": "scanner-random-forest",
+            "version": self.model_version,
+            "sha256": digest,
+            "scope": "file-level demo risk score",
+            "evidence_type": "synthetic_demo"
+            if shipped or generated
+            else "unverified_legacy",
+            "source": "synthetic generator (inferred from repository)"
+            if shipped
+            else saved["source"]
+            if generated
+            else "unknown",
+            "feature_names": self.feature_names,
+            "estimator": self.model.get_params(deep=False),
+            "seed": self.model.random_state,
+            "training_rows": saved.get("training_rows") if generated else None,
+            "training_timestamp": saved.get("training_timestamp")
+            if generated
+            else None,
+            "serialization_sklearn": "1.9.1" if shipped else None,
+            "training_libraries": saved.get("training_libraries")
+            if generated
+            else None,
+            "runtime": {
+                k: version(k) for k in ("numpy", "scikit-learn", "joblib", "shap")
+            },
+        }
 
     def extract_features(self, metric: Any) -> np.ndarray:
         """Extracts numerical feature vector from a FileMetric object or dict."""
@@ -98,7 +110,7 @@ class DefectPredictor:
         )
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        """Computes calibrated defect probability for input feature matrix."""
+        """Computes demo risk score for input feature matrix."""
         if self.model is None:
             raise RuntimeError("Model has not been trained or loaded.")
 
@@ -110,9 +122,13 @@ class DefectPredictor:
         return probabilities[:, 1]
 
     def predict_single(self, metric: Any) -> tuple[float, str]:
-        """Predicts defect probability and assigns calibrated risk tier for a single module."""
+        """Computes a demo score and assigns a heuristic risk tier for a single module."""
         feat = self.extract_features(metric)
-        prob = float(self.predict_proba(feat)[0])
+        return self.score_and_tier(float(self.predict_proba(feat)[0]))
+
+    @staticmethod
+    def score_and_tier(prob: float) -> tuple[float, str]:
+        """Apply legacy clipping and tier thresholds to the raw model output."""
         prob = max(0.01, min(0.99, prob))
 
         if prob >= 0.75:

@@ -40,112 +40,19 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
           if (isMounted) setScorecard(data);
         } else {
           // Fallback to client-side derivation from report
-          deriveFallbackScorecard();
+          if (isMounted) setScorecard(null);
         }
       } catch (err) {
-        deriveFallbackScorecard();
+        if (isMounted) setScorecard(null);
       } finally {
         if (isMounted) setLoading(false);
       }
     };
 
-    const deriveFallbackScorecard = () => {
-      const sec = report.security_score || 85.0;
-      const maint = report.maintainability_score || 80.0;
-      const arch = report.architecture_score || 75.0;
-      const test = report.testing_score || 70.0;
-      const overall = report.overall_score || 80.0;
-
-      const getGrade = (s: number) => {
-        if (s >= 90) return "A";
-        if (s >= 80) return "B";
-        if (s >= 70) return "C";
-        if (s >= 60) return "D";
-        return "F";
-      };
-
-      setScorecard({
-        report_id: report.id,
-        overall_score: overall,
-        grade: getGrade(overall) as "A" | "B" | "C" | "D" | "F",
-        radar_data: [
-          { axis: "Security", value: sec, benchmark_value: 85.0 },
-          { axis: "Maintainability", value: maint, benchmark_value: 78.0 },
-          { axis: "Architecture", value: arch, benchmark_value: 75.0 },
-          { axis: "Testing", value: test, benchmark_value: 70.0 },
-          { axis: "Reliability", value: Math.round((sec + arch) / 2), benchmark_value: 80.0 },
-        ],
-        pillars: [
-          {
-            name: "Security",
-            score: sec,
-            weight: 0.35,
-            weighted_contribution: Math.round(sec * 0.35 * 10) / 10,
-            grade: getGrade(sec) as any,
-            benchmark_percentile: Math.min(99, Math.max(10, Math.round(50 + (sec - 85) * 1.5))),
-            summary: "Validated AST patterns & credentials minus verified false alarms.",
-          },
-          {
-            name: "Maintainability",
-            score: maint,
-            weight: 0.30,
-            weighted_contribution: Math.round(maint * 0.30 * 10) / 10,
-            grade: getGrade(maint) as any,
-            benchmark_percentile: Math.min(99, Math.max(10, Math.round(50 + (maint - 78) * 1.5))),
-            summary: "Maintainability Index adjusted for cyclomatic and cognitive nesting.",
-          },
-          {
-            name: "Architecture",
-            score: arch,
-            weight: 0.20,
-            weighted_contribution: Math.round(arch * 0.20 * 10) / 10,
-            grade: getGrade(arch) as any,
-            benchmark_percentile: Math.min(99, Math.max(10, Math.round(50 + (arch - 75) * 1.5))),
-            summary: "Tarjan SCC circular dependency checks & TreeSHAP ML defect priors.",
-          },
-          {
-            name: "Testing",
-            score: test,
-            weight: 0.15,
-            weighted_contribution: Math.round(test * 0.15 * 10) / 10,
-            grade: getGrade(test) as any,
-            benchmark_percentile: Math.min(99, Math.max(10, Math.round(50 + (test - 70) * 1.5))),
-            summary: "Test-to-production line of code density and fixture ratio.",
-          },
-        ],
-        technical_debt_minutes: report.technical_debt_minutes || 0,
-        recommendations: [
-          {
-            rank: 1,
-            pillar: "Security",
-            title: "Resolve High-Risk Vulnerability Vectors",
-            description: "Target AST-flagged input concatenation and raw command execution points.",
-            effort_minutes: 90,
-            potential_score_impact: 15.0,
-          },
-          {
-            rank: 2,
-            pillar: "Architecture",
-            title: "Decompose Modules with TreeSHAP Defect Risk > 70%",
-            description: "Break complex controller classes into dedicated service functions.",
-            effort_minutes: 120,
-            potential_score_impact: 10.0,
-          },
-          {
-            rank: 3,
-            pillar: "Maintainability",
-            title: "Refactor Cyclomatic Nesting (CC > 15)",
-            description: "Extract guard clauses and polymorphic handlers to flatten control flow.",
-            effort_minutes: 60,
-            potential_score_impact: 8.0,
-          },
-        ],
-        false_positives_suppressed: 1,
-        calculated_at: new Date().toISOString(),
-      });
-    };
-
-    fetchScorecard();
+    setLoading(true);
+    setScorecard(null);
+    if (report.id.startsWith("demo-report-")) setLoading(false);
+    else void fetchScorecard();
     return () => {
       isMounted = false;
     };
@@ -162,7 +69,7 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
     );
   }
 
-  if (!scorecard) return null;
+  if (!scorecard) return <p role="status">Recalculated scorecard unavailable. Stored summary shown above.</p>;
 
   const getGradeColor = (g: string) => {
     switch (g) {
@@ -200,12 +107,12 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
                 <h3 className="text-xl font-bold text-white">Repository Quality Index (RQI)</h3>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
                   <Compass className="w-3.5 h-3.5" />
-                  Phase 6 Mathematical Model
+                  Recomputed · {scorecard.scoring_version ?? "Unverified legacy"}
                 </span>
               </div>
               <p className="text-sm text-slate-400 mt-1 max-w-xl">
                 Synthesizes static AST metrics, TreeSHAP defect risks, architecture cycles, and
-                validated automated code reviews into a standardized 0–100 quality index.
+                review decisions into a heuristic score. Calculated {scorecard.calculated_at}.
               </p>
             </div>
           </div>
@@ -226,7 +133,7 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
               <div className="hidden lg:flex flex-col items-end pl-4 border-l border-slate-800">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
                   <FileCheck2 className="w-3.5 h-3.5" />
-                  {scorecard.false_positives_suppressed} False Alarm(s) Suppressed
+                  {scorecard.false_positives_suppressed} review overrides
                 </span>
                 <span className="text-[11px] text-slate-500 mt-0.5">
                   Protects Security Pillar score
@@ -251,7 +158,7 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Repository
               </span>
               <span className="flex items-center gap-1 text-slate-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-slate-500" /> Benchmark
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-500" /> Reference
               </span>
             </div>
           </div>
@@ -279,9 +186,9 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
                     fontSize: "12px",
                   }}
                 />
-                {/* Industry Benchmark series */}
+                {/* Illustrative reference series */}
                 <Radar
-                  name="Industry Benchmark"
+                  name="Illustrative reference"
                   dataKey="benchmark_value"
                   stroke="#64748b"
                   fill="#334155"
@@ -300,7 +207,7 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
             </ResponsiveContainer>
           </div>
           <div className="text-center text-xs text-slate-500 mt-1">
-            Dashed boundary indicates IEEE/PROMISE benchmark baseline for production readiness.
+            Dashed boundary shows fixed illustrative reference values.
           </div>
         </div>
 
@@ -346,9 +253,9 @@ export const RadarScorecardViewer: React.FC<RadarScorecardViewerProps> = ({ repo
               </div>
 
               <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-500">
-                <span>Benchmark Percentile</span>
+                <span>Heuristic index</span>
                 <span className="font-semibold text-slate-300">
-                  Top {Math.max(1, 100 - Math.round(pillar.benchmark_percentile))}%
+                  {pillar.benchmark_percentile.toFixed(1)} / 100
                 </span>
               </div>
             </div>

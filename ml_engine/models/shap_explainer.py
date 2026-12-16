@@ -1,8 +1,4 @@
-"""Local Explainable AI engine using TreeSHAP for software defect prediction.
-
-Quantifies feature attributions for each software module, computing exact
-Shapley values indicating which metrics increase or decrease defect risk.
-"""
+"""TreeSHAP associations with the demo model output, without causal interpretation."""
 
 from typing import Any
 
@@ -64,7 +60,7 @@ class DefectShapExplainer:
             # (n_samples, n_features)
             raw_shap = sv[0]
         else:
-            raw_shap = np.array(sv).flatten()[: len(self.feature_names)]
+            raise ValueError("Unsupported TreeSHAP output shape")
 
         # Base value (expected probability)
         exp_val = self.explainer.expected_value
@@ -73,7 +69,7 @@ class DefectShapExplainer:
         elif isinstance(exp_val, (int, float, np.floating)):
             base_val = float(exp_val)
         else:
-            base_val = 0.50
+            raise ValueError("Missing TreeSHAP base value")
 
         # Calculate relative impact percentages
         abs_sum = float(np.sum(np.abs(raw_shap)))
@@ -103,18 +99,10 @@ class DefectShapExplainer:
         dominant = factors[0] if factors else None
         dominant_name = dominant["feature_name"] if dominant else "general_metrics"
 
-        # Generate engineering summary
-        pos_factors = [f for f in factors if f["impact_direction"] == "INCREASES_RISK"]
-        if pos_factors and predicted_probability >= 0.50:
-            top_pos = pos_factors[0]
-            summary = (
-                f"{top_pos['display_name']} ({top_pos['feature_value']}) is the primary risk driver, "
-                f"accounting for {top_pos['percentage']}% of elevated defect probability."
-            )
-        elif predicted_probability < 0.25:
-            summary = "Module exhibits healthy maintainability metrics with low statistical defect likelihood."
-        else:
-            summary = "Moderate defect risk driven by combined metric interactions."
+        summary = (
+            f"{dominant_name} has the largest absolute attribution to the class-1 demo score. "
+            "Percentages are shares of absolute attribution, not causal effects."
+        )
 
         return {
             "base_value": round(base_val, 4),

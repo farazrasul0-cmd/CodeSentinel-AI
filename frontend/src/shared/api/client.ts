@@ -1,4 +1,4 @@
-import { AnalysisJob, AnalysisReport, Repository } from "../types";
+import { BenchmarkSuiteResult, AnalysisJob, AnalysisReport, Repository } from "../types";
 
 const BASE_URL = "/api/v1";
 
@@ -82,7 +82,7 @@ export const api = {
     return res.json();
   },
 
-  async runBenchmarkExperiments(): Promise<any> {
+  async runBenchmarkExperiments(): Promise<BenchmarkSuiteResult> {
     const res = await fetch(`${BASE_URL}/benchmarks/experiments`);
     if (!res.ok) throw new Error("Failed to run benchmark experiments");
     return res.json();

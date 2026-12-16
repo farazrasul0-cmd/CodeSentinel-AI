@@ -152,7 +152,7 @@ class IngestionService:
                 job, JobStatus.AI_REVIEW, "AI_REVIEW", 75.0, "Synthesizing AI code reviews..."
             )
             review_comments: list[ReviewComment] = []
-            # Prioritize files with detected static issues or elevated defect probability
+            # Prioritize files with detected static issues or elevated demo risk score
             issue_files = {iss.file_path for iss in issues}
             high_risk_files = {dp.file_path for dp in defect_predictions if dp.defect_probability >= 0.35}
             priority_files: list[Path] = []
@@ -189,7 +189,11 @@ class IngestionService:
             await self._update_job(
                 job, JobStatus.AGGREGATING, "AGGREGATING", 90.0, "Synthesizing quality scorecard..."
             )
-            scorecard = ScoringService.calculate_scores(file_metrics, issues)
+            cycles = [list(cycle.cycle_path) for cycle in dep_graph.circular_dependencies]
+            scorecard = ScoringService.calculate_scores(
+                file_metrics, issues, reviews=review_comments, circular_dependencies=cycles,
+                defect_predictions=defect_predictions,
+            )
 
             # 8. CREATE REPORT
             report = AnalysisReport(
@@ -205,6 +209,10 @@ class IngestionService:
                 total_classes=total_classes,
                 technical_debt_minutes=scorecard.technical_debt_minutes,
                 summary_metadata={
+                    "scoring_version": ScoringService.VERSION,
+                    "evidence_type": "heuristic_estimate",
+                    "model": ml_defect_service.predictor.provenance,
+                    "circular_dependencies": cycles,
                     "primary_language": primary_lang,
                     "languages": lang_counts,
                     "project_types": project_types,

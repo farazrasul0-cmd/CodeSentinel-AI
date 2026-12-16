@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 
 from app.api.v1.schemas.issue import (
     DefectPredictionResponse,
@@ -30,6 +30,10 @@ class AnalysisReportSummaryResponse(BaseModel):
     technical_debt_minutes: int
     summary_metadata: dict[str, Any]
     created_at: datetime
+
+    @computed_field
+    def evidence_type(self) -> str:
+        return str(self.summary_metadata.get("evidence_type", "unverified_legacy"))
 
 
 class AnalysisReportDetailResponse(AnalysisReportSummaryResponse):

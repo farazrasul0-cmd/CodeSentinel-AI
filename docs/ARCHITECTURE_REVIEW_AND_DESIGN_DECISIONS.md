@@ -273,7 +273,7 @@ The analysis pipeline is structured as an asynchronous Directed Acyclic Graph (D
 
 ## 5. Extensibility for Academic Research Questions
 
-The platform is designed as an empirical software engineering testbed capable of reproducing and advancing state-of-the-art research.
+The following design is a historical proposal. The current benchmark API provides fixture labels only. See [the evidence register](academic/EVIDENCE.md).
 
 ```mermaid
 graph TD
@@ -301,7 +301,7 @@ graph TD
         ModelSuite["Model Benchmarking Suite\n• Random Forest • XGBoost • LightGBM • CatBoost"]
         ValidationMode["Validation Strategies\n• WPDP (Within-Project Cross-Validation)\n• CPDP (Cross-Project Transfer Validation)"]
         
-        Evaluator2["Model Performance Metrics\n• ROC-AUC, PR-AUC, MCC\n• Cost-Effort Optimization (Cost@20% SLOC)"]
+        Evaluator2["Model Performance Metrics\n• ROC-AUC, average precision (AP), MCC\n• Cost-Effort Optimization (Cost@20% SLOC)"]
         
         MetricsExtraction --> ModelSuite --> ValidationMode --> Evaluator2
     end
@@ -352,7 +352,7 @@ graph TD
     - **Lines of Code (SLOC, Comment Lines, Blank Lines)**
     - **Process Metrics**: Historical commit count, code churn (added/deleted lines), number of unique authors.
   - Model Registry supporting both **Within-Project Defect Prediction (WPDP)** using 10-fold cross-validation and **Cross-Project Defect Prediction (CPDP)**.
-  - Evaluation outputs: **ROC-AUC**, **PR-AUC** (critical for imbalanced defect datasets), **Matthews Correlation Coefficient (MCC)**, and Effort-Aware metric **Cost@20%** (percentage of defects found when inspecting top 20% SLOC).
+  - Evaluation outputs: **ROC-AUC**, **average precision (AP)** (critical for imbalanced defect datasets), **Matthews Correlation Coefficient (MCC)**, and Effort-Aware metric **Cost@20%** (percentage of defects found when inspecting top 20% SLOC).
 
 ### 5.3 RQ3: Can explainable AI improve developer trust in automated reviews?
 
@@ -448,7 +448,7 @@ graph LR
 - **Status**: ACCEPTED
 - **Context**: Large Language Models possess broad semantic reasoning but suffer from context length limits, high token costs, non-deterministic outputs, and hallucinations on precise metric calculations.
 - **Decision**: Implement a **Tiered Hybrid Filter**:
-  1. Deterministic engines (Tree-sitter, Radon, Semgrep) calculate exact mathematical metrics (Cyclomatic complexity, lines of code, known CVE patterns) with 100% precision.
+  1. Deterministic engines (Tree-sitter, Radon, Semgrep) calculate exact mathematical metrics (Cyclomatic complexity, lines of code, known CVE patterns) using heuristic rules with unmeasured precision.
   2. The ML Defect model flags high-risk candidate files.
   3. The LLM is invoked **only on the flagged critical sections and high-complexity functions**, receiving the AST metrics and static alerts as grounded context in its prompt.
 - **Rationale**: Reduces token consumption and API costs by ~75%, ensures mathematically exact metrics, and drastically lowers LLM hallucinations through explicit contextual grounding.
@@ -583,6 +583,6 @@ erDiagram
 
 ## 10. Conclusion & Implementation Roadmap
 
-The proposed architecture delivers a robust, secure, and horizontally scalable platform that satisfies both **enterprise production requirements** (fault isolation, horizontal worker scaling, real-time UI streaming) and **rigorous academic research needs** (reproducible benchmarks, formal baseline comparisons for RQ1, statistical metrics for RQ2, and verifiable explainability for RQ3).
+These design goals remain proposals. No production readiness or empirical performance is established by the fixture suite.
 
 All components adhere to clean separation of concerns, strict type safety (TypeScript on frontend, Pydantic v2 on backend), and defense-in-depth container sandboxing.

@@ -73,10 +73,10 @@ When an error occurs, collect logs based on the subsystem:
 | **Phase B** | Backend Gateway & Standalone Execution | `[PASSED]` | 2026-09-21 | Ruff N803/N806 lint warnings | Added ignore flags in pyproject.toml; all 61 tests & OpenAPI /health verified |
 | **Phase C** | Repository Ingestion & Intelligence Engine | `[PASSED]` | 2026-09-21 | None | Repository registration, AST parser, and Tarjan circular dependency SCC verified |
 | **Phase D** | Static Analysis & AST Security Scanner | `[PASSED]` | 2026-09-21 | None | 13/13 static & security tests passed (McCabe, Halstead, CWE-89/78/502/798/327) |
-| **Phase E** | ML Defect Prediction & TreeSHAP Attribution | `[PASSED]` | 2026-09-21 | None | Pre-trained defect_model_v1.joblib, sub-20ms scoring, and local TreeSHAP phi_i verified |
+| **Phase E** | ML Defect Prediction & TreeSHAP Attribution | `[PASSED]` | 2026-09-21 | None | Pre-trained defect_model_v1.joblib, demo scoring, and local TreeSHAP phi_i verified |
 | **Phase F** | AST Semantic Chunker & Hybrid AI Review | `[PASSED]` | 2026-09-21 | None | Syntactic chunker, dual-mode vector store, and false-positive suppression verified |
 | **Phase G** | Quality Scoring & Radar Scorecard Viewer | `[PASSED]` | 2026-09-21 | Celery Redis hang & SQLite locks | Added fast Redis check in analysis.py; enabled SQLite WAL mode in session.py |
-| **Phase H** | Academic Benchmarks Evaluation (RQ1–RQ3) | `[PASSED]` | 2026-09-21 | None | RQ1 F1=1.000, RQ2 Recall@20%=80.0%, RQ3 FPSR=100.0% verified |
+| **Phase H** | Academic Benchmarks Evaluation (RQ1–RQ3) | `[PASSED]` | 2026-09-21 | None | Historical UI check only. Performance claims withdrawn in academic Phase 02. |
 | **Phase I** | Standardized Reporting & Export Engine | `[PASSED]` | 2026-09-21 | Missing async repo_name resolution | Resolved repo_name asynchronously in exports.py; SARIF, MD, HTML verified |
 | **Phase J** | GitHub CI/CD Actions & Webhook Security | `[PASSED]` | 2026-09-21 | None | Unsigned rejection (HTTP 401) and constant-time HMAC SHA-256 verified |
 | **Phase K** | Real-Time SSE Event Streaming | `[PASSED]` | 2026-09-21 | None | text/event-stream connection and SSE progress payloads verified |
@@ -398,7 +398,7 @@ pytest -k "test_security" -v
 ## Phase E: ML Defect Risk Prediction & TreeSHAP Attribution Testing
 
 ### Objective
-Verify that the pre-trained machine learning model (`defect_model_v1.joblib`) loads into memory, performs sub-20ms inference on software metrics, maps outputs to Defect Risk Tiers, and generates local TreeSHAP attribution feature explanations ($\phi_i$).
+Verify that the pre-trained machine learning model (`defect_model_v1.joblib`) loads into memory, performs demo inference on software metrics, maps outputs to Defect Risk Tiers, and generates local TreeSHAP attribution feature explanations ($\phi_i$).
 
 ### Prerequisites
 - Serialized model present at `ml_engine/serialized/defect_model_v1.joblib`.
@@ -425,12 +425,12 @@ pytest -k "test_defect_prediction" -v
 
 - [ ] **Expected Output**:
   - `DefectPredictor` loads and scores metrics vector:
-    `[loc, cyclomatic_complexity, halstead_volume, num_classes, num_functions, coupling_between_objects]`.
-  - Predicted defect probability $P(\text{defect}) \in [0.0, 1.0]$.
+    `[sloc, cyclomatic_complexity, cognitive_complexity, halstead_volume, halstead_difficulty, halstead_effort, function_count, class_count, maintainability_index]`.
+  - Demo risk score between 0 and 1.
   - Risk tier mapped:
     - $\ge 0.75$: `CRITICAL`
     - $\ge 0.50$: `HIGH`
-    - $\ge 0.25$: `MEDIUM`
+    - $\ge 0.25$: `MODERATE`
     - $< 0.25$: `LOW`
   - `TreeSHAPExplainer` returns attribution dictionary with feature names and local shap values $\phi_i$.
   - All tests pass: `PASSED [100%]`.
@@ -557,45 +557,19 @@ $scorecard | ConvertTo-Json -Depth 4
 
 ---
 
-## Phase H: Academic Benchmarks Evaluation (RQ1–RQ3) Testing
+## Phase H: Fixture benchmark verification
 
-### Objective
-Verify that the empirical academic benchmark testbed can be queried through API endpoints to produce quantitative evidence for Research Questions 1, 2, and 3.
-
-### Prerequisites
-- Backend running on `http://localhost:8000`.
-
-### Test Steps & Commands
-
-#### Step H.1: Query Benchmark Corpus
-Retrieve labeled ground-truth benchmark samples:
+With the backend running, inspect the illustrative corpus and its label counts.
 
 ```powershell
-$corpus = Invoke-RestMethod -Uri "http://localhost:8000/api/v1/benchmarks/corpus" -Method Get
-Write-Host "Corpus Sample Count: $($corpus.Count)"
-$corpus[0] | ConvertTo-Json
-```
-
-- [ ] **Expected Output**:
-  - Array of benchmark samples containing file path, ground truth label (`is_defective`), flaw categories, and lines of code.
-
-#### Step H.2: Execute Benchmark Experiments (RQ1–RQ3)
-Invoke the benchmark evaluator:
-
-```powershell
-$benchmarks = Invoke-RestMethod -Uri "http://localhost:8000/api/v1/benchmarks/experiments" -Method Get
+$corpus = Invoke-RestMethod "http://localhost:8000/api/v1/benchmarks/corpus"
+$benchmarks = Invoke-RestMethod "http://localhost:8000/api/v1/benchmarks/experiments"
 $benchmarks | ConvertTo-Json -Depth 5
 ```
 
-- [ ] **Expected Output & Verification**:
-  - [ ] **RQ1 (Triangulation Performance)**:
-    - `f1_score` $\ge 0.95$ (Platform Result: $1.000$).
-    - Demonstrates improvement over standalone static baseline.
-  - [ ] **RQ2 (Defect Concentration / Effort-Aware Ranking)**:
-    - `recall_at_top_20_percent_loc` $\ge 0.70$ (Platform Result: $0.800$ vs Random baseline $0.200$).
-  - [ ] **RQ3 (False-Positive Suppression)**:
-    - `false_positive_suppression_rate` $= 1.000$ ($100.0\%$).
-    - Retained critical security detections $= 1.000$ ($100.0\%$).
+- [ ] Check that totals agree with the corpus and the UI says fixture benchmark.
+- [ ] Verify the oracle prefix by hand. No method predictions, random baseline, suppression or retention rates are available.
+- [ ] Disconnect the API and refresh. Verify that no fallback performance figures appear.
 
 ---
 
@@ -735,7 +709,7 @@ $streamResponse.Content
    - [ ] Step indicator updates:
      1. Ingesting & Git Shallow Clone
      2. AST Complexity & Security Scanning
-     3. ML Defect Probability Scoring
+     3. Demo risk scoring
      4. LLM Semantic Triangulation
      5. Multi-Pillar RQI Calculation
    - [ ] Automatically transitions to the Quality Dashboard upon completion.

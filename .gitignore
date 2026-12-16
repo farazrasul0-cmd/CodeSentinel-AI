@@ -79,3 +79,7 @@ DEVELOPMENT_RULES.md
 ENGINEERING_DECISION_RULES.md
 PROJECT_PHASE_RULES.md
 MVP_SCOPE.md
+
+# Local outputs only
+/ml_engine/serialized/demo/
+/research/runs/

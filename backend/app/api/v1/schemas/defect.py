@@ -19,6 +19,8 @@ class DefectPredictionResponse(BaseModel):
 
 
 class DefectSummaryResponse(BaseModel):
+    evidence_type: str = "unavailable"
+    score_kind: str = "uncalibrated file risk"
     total_files_analyzed: int
     critical_count: int
     high_count: int

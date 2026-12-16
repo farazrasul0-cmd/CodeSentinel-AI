@@ -145,7 +145,7 @@ class HybridReviewService:
                 f"{finding.issue_description}\n\n"
                 f"💡 **Remediation:** {finding.remediation_advice}\n\n"
                 f"*Triangulation Status:* `{finding.triangulation_status}` | "
-                f"*Confidence:* {int(finding.confidence_score * 100)}% | "
+                f"*Heuristic confidence:* {int(finding.confidence_score * 100)}% | "
                 f"*Priority Score:* {rank_score}"
             )
 
