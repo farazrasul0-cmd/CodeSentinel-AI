@@ -1,0 +1,8 @@
+model_id,display_name,average_precision_mean,average_precision_std,positive_prevalence
+M0_DummyPrior,Dummy (Prior),0.193407,0.000644,0.193408
+M1_DecisionTree,Decision Tree (Entropy),0.295767,0.028734,0.193408
+M3_KNN5,"k-NN (k=5, Scaled)",0.309835,0.031276,0.193408
+M2_GaussianNB,Gaussian Naive Bayes,0.360898,0.025341,0.193408
+M4_RBF_SVC,"RBF SVC (C=1, Scaled)",0.377003,0.040023,0.193408
+M6_AdaBoost,AdaBoost (100 Stumps),0.395774,0.029744,0.193408
+M5_RandomForest,Random Forest (200),0.416552,0.026651,0.193408

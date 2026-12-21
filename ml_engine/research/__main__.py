@@ -16,6 +16,11 @@ from ml_engine.research.data.audit import audit_dataset, generate_comparative_ou
 from ml_engine.research.data.partitioning import prepare_dataset_partitions
 from ml_engine.research.data.provenance import ResearchPaths, load_manifest
 from ml_engine.research.data.registry import DATASET_REGISTRY
+from ml_engine.research.experiments import (
+    compare_deterministic_runs,
+    run_comparison_experiment,
+)
+from ml_engine.research.visualization import generate_phase05_figures
 
 
 def _resolve_datasets(name: str) -> list[str]:
@@ -130,6 +135,14 @@ def build_parser() -> argparse.ArgumentParser:
     prep.add_argument("--protocol", default=None, help="Optional path to protocol JSON")
     prep.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check (for synthetic fixtures)")
 
+    cmp_p = subparsers.add_parser("compare", help="Run Phase 05 comparative supervised learning")
+    cmp_p.add_argument("--dataset", required=True, help="Dataset ID (kc1, jm1, or all)")
+    cmp_p.add_argument("--run-id", default="phase05-dev", help="Immutable experiment run ID")
+    cmp_p.add_argument("--protocol", default=None, help="Optional path to protocol JSON")
+    cmp_p.add_argument("--figures-dir", default=None, help="Directory for PNG/SVG figures and CSVs")
+    cmp_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
+    cmp_p.add_argument("--repro-run-id", default=None, help="Optional second run ID to verify determinism")
+
     return parser
 
 
@@ -160,6 +173,38 @@ def main(argv: list[str] | None = None) -> int:
                 f"conv_cv_leaking_groups={ov['leaking_groups_crossing_folds']} "
                 f"({ov['leaking_observations_in_crossing_groups']} obs, {ov['pct_dev_obs_in_leaking_groups']}%)"
             )
+        return 0
+    if args.command == "compare":
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        proto = Path(args.protocol) if args.protocol else None
+        datasets = _resolve_datasets(args.dataset)
+        manifest = run_comparison_experiment(
+            datasets=datasets,
+            run_id=args.run_id,
+            paths=paths,
+            protocol_path=proto,
+            verify_upstream_md5=not args.skip_md5,
+        )
+        print(
+            f"[COMPARED] run_id={manifest['run_id']} fits={manifest['counts']['total_fits']} "
+            f"oof={manifest['counts']['total_oof_predictions']} status={manifest['status']}"
+        )
+        if args.figures_dir:
+            figs = generate_phase05_figures(paths.runs_dir / args.run_id, Path(args.figures_dir))
+            print(f"[FIGURES] Generated {len(figs)} outputs in {args.figures_dir}")
+        if args.repro_run_id:
+            run_comparison_experiment(
+                datasets=datasets,
+                run_id=args.repro_run_id,
+                paths=paths,
+                protocol_path=proto,
+                verify_upstream_md5=not args.skip_md5,
+            )
+            repro = compare_deterministic_runs(
+                paths.runs_dir / args.run_id,
+                paths.runs_dir / args.repro_run_id,
+            )
+            print(f"[REPRO-OK] {json.dumps(repro)}")
         return 0
     parser.print_help()
     return 1

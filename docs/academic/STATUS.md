@@ -1,12 +1,12 @@
 # Academic project status
 
-**Phase 04 · PASS · 21 December 2026**
+**Phase 05 · PASS · 22 December 2026**
 
-The local branch `academic/web-data-mining` continues from the accepted [Phase 03.1](phases/03.1.md) commit `7572244fde3e7d9efabf0a4c689ab16b1b4bf68a`. Leakage-safe group-aware primary partitions (~80% development / ~20% `final_holdout_LOCKED`) and 10-fold group-aware development CV splits have been frozen for **KC1** and **JM1** with `seed=42`, zero group overlap, and conventional `StratifiedKFold` leakage audited for RQ5. All **97 automated tests** pass (62 backend unit + 10 backend integration + 16 research + 9 frontend).
+The local branch `academic/web-data-mining` continues from the accepted [Phase 04](phases/04.md) commit `9846edc607e14d15ee149bd089ab66d5c31b3808`. Completed the 280-fit comparative supervised learning experiment (`phase05-dev`, 145,516 development OOF predictions) across **KC1** and **JM1**, `group_cv` vs. `conventional_cv`, and 7 frozen classifiers (`M0`–`M6`). `M5_RandomForest` ranked #1 by mean fold AP on both KC1 (`0.4729`) and JM1 (`0.4166`). Reproducibility run `phase05-dev-repro` matched with `0.0` score/AP difference. All **103 automated tests** pass (72 backend + 22 research + 9 frontend).
 
 Working CLI command:
-- `python -m ml_engine.research prepare --dataset all --seed 42`
+- `python -m ml_engine.research compare --dataset all --run-id phase05-dev --figures-dir docs/academic/figures/phase05`
 
-[Protocol](PROTOCOL.md) · [Datasets](DATASETS.md) · [Data dictionary](DATA_DICTIONARY.md) · [Data quality](DATA_QUALITY.md) · [Decisions](DECISIONS.md) · [Evidence register](EVIDENCE.md) · [Phase 04](phases/04.md)
+[Experiments](EXPERIMENTS.md) · [Model comparison](MODEL_COMPARISON.md) · [Preprocessing](PREPROCESSING.md) · [Protocol](PROTOCOL.md) · [Decisions](DECISIONS.md) · [Evidence register](EVIDENCE.md) · [Phase 05](phases/05.md)
 
-Next step: Phase 05 (compare six classifiers fairly on development folds) — awaiting independent review and explicit approval. Final holdout remains **LOCKED** until Phase 11.
+Next step: Phase 06 (mine and validate association rules) — awaiting explicit supervisory approval. Final holdout remains **LOCKED** until Phase 11.
