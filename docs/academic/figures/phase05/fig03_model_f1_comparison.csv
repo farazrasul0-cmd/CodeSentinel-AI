@@ -1,0 +1,15 @@
+dataset_id,model_id,display_name,f1_mean,f1_std
+kc1,M0_DummyPrior,Dummy (Prior),0.0,0.0
+kc1,M1_DecisionTree,Decision Tree (Entropy),0.326206,0.08279
+kc1,M2_GaussianNB,Gaussian Naive Bayes,0.38945,0.067257
+kc1,M3_KNN5,"k-NN (k=5, Scaled)",0.291355,0.100909
+kc1,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",0.223984,0.086419
+kc1,M5_RandomForest,Random Forest (200),0.365842,0.059305
+kc1,M6_AdaBoost,AdaBoost (100 Stumps),0.265794,0.079606
+jm1,M0_DummyPrior,Dummy (Prior),0.0,0.0
+jm1,M1_DecisionTree,Decision Tree (Entropy),0.333278,0.039038
+jm1,M2_GaussianNB,Gaussian Naive Bayes,0.231247,0.045565
+jm1,M3_KNN5,"k-NN (k=5, Scaled)",0.310477,0.031142
+jm1,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",0.174808,0.041185
+jm1,M5_RandomForest,Random Forest (200),0.300546,0.034279
+jm1,M6_AdaBoost,AdaBoost (100 Stumps),0.141916,0.048723
