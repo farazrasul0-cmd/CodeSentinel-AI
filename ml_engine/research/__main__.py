@@ -1,0 +1,139 @@
+"""Command-line interface for empirical research workflows."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from ml_engine.research.data.acquisition import (
+    fetch_dataset,
+    import_local_dataset,
+    verify_dataset,
+)
+from ml_engine.research.data.audit import audit_dataset, generate_comparative_outputs
+from ml_engine.research.data.provenance import ResearchPaths, load_manifest
+from ml_engine.research.data.registry import DATASET_REGISTRY
+
+
+def _resolve_datasets(name: str) -> list[str]:
+    if name.strip().lower() == "all":
+        return list(DATASET_REGISTRY.keys())
+    return [name.strip().lower()]
+
+
+def _cmd_data(args: argparse.Namespace) -> int:
+    paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+    datasets = _resolve_datasets(args.dataset)
+
+    if args.data_action == "fetch":
+        for ds in datasets:
+            manifest = fetch_dataset(ds, paths=paths, force=args.force)
+            print(
+                f"[FETCHED] {manifest.dataset_id} (OpenML ID {manifest.openml_id} v{manifest.dataset_version}) "
+                f"rows={manifest.row_count} features={manifest.feature_count} sha256={manifest.local_sha256}"
+            )
+        return 0
+
+    if args.data_action == "import":
+        if len(datasets) != 1:
+            raise ValueError("import requires a single --dataset (kc1 or jm1)")
+        manifest = import_local_dataset(
+            datasets[0],
+            source_path=Path(args.path),
+            paths=paths,
+            expected_sha256=args.sha256,
+            verify_upstream_md5=not args.skip_md5,
+            force=args.force,
+        )
+        print(
+            f"[IMPORTED] {manifest.dataset_id} rows={manifest.row_count} "
+            f"features={manifest.feature_count} sha256={manifest.local_sha256}"
+        )
+        return 0
+
+    if args.data_action == "verify":
+        for ds in datasets:
+            report = verify_dataset(ds, paths=paths, verify_upstream_md5=not args.skip_md5)
+            print(
+                f"[VERIFIED] {report.dataset_id} (OpenML ID {report.openml_id} v{report.dataset_version}) "
+                f"rows={report.row_count} features={report.feature_count} sha256={report.local_sha256}"
+            )
+        return 0
+
+    if args.data_action == "inspect":
+        for ds in datasets:
+            manifest = load_manifest(paths.manifest_path(ds))
+            print(json.dumps(manifest.to_dict(), indent=2))
+        return 0
+
+    if args.data_action == "audit":
+        reports = []
+        for ds in datasets:
+            rep = audit_dataset(ds, paths=paths, write_outputs=True)
+            reports.append(rep)
+            acct = rep["observation_accounting"]
+            cls = rep["class_distribution"]
+            dup = rep["duplicate_and_conflict_analysis"]
+            print(
+                f"[AUDITED] {rep['dataset_id']} total={acct['total_original_observations']} "
+                f"valid={acct['valid_labeled_observations']} pos={cls['defective_observations']} "
+                f"({cls['defect_prevalence']*100:.2f}%) missing_cells={rep['schema_and_quality']['total_missing_feature_cells']} "
+                f"distinct_groups={dup['distinct_predictor_vectors']} conflicts={dup['conflicting_label_groups']} "
+                f"({dup['conflicting_label_rows']} rows)"
+            )
+        if args.figures_dir:
+            generated = generate_comparative_outputs(reports, Path(args.figures_dir))
+            print(f"[FIGURES] Generated {len(generated)} outputs in {args.figures_dir}")
+        return 0
+
+    raise ValueError(f"Unsupported data action: {args.data_action}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m ml_engine.research",
+        description="CodeSentinel AI Academic Research CLI",
+    )
+    parser.add_argument(
+        "--research-root",
+        default=None,
+        help="Override research directory root (defaults to <repo>/research)",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    data_parser = subparsers.add_parser("data", help="Dataset acquisition and auditing commands")
+    data_sub = data_parser.add_subparsers(dest="data_action", required=True)
+
+    for action in ("fetch", "verify", "inspect", "audit"):
+        p = data_sub.add_parser(action, help=f"{action.capitalize()} research dataset(s)")
+        p.add_argument("--dataset", required=True, help="Dataset ID (kc1, jm1, or all)")
+        if action == "fetch":
+            p.add_argument("--force", action="store_true", help="Allow replacing existing raw file")
+        if action == "verify":
+            p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check (for synthetic fixtures)")
+        if action == "audit":
+            p.add_argument("--figures-dir", default=None, help="Directory for comparative PNG figures and CSVs")
+
+    imp = data_sub.add_parser("import", help="Import local ARFF file offline")
+    imp.add_argument("--dataset", required=True, help="Dataset ID (kc1 or jm1)")
+    imp.add_argument("--path", required=True, help="Path to local ARFF file")
+    imp.add_argument("--sha256", default=None, help="Optional expected SHA-256 hex digest")
+    imp.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check (for synthetic fixtures)")
+    imp.add_argument("--force", action="store_true", help="Allow replacing existing raw file")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "data":
+        return _cmd_data(args)
+    parser.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

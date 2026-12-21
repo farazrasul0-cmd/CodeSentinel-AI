@@ -34,17 +34,17 @@ jobs:
 
       - name: Lint Codebase (Ruff)
         run: |
-          ruff check backend ml_engine
+          ruff check backend ml_engine research
 
       - name: Static Type Check (Mypy)
         run: |
           cd backend
           mypy app
 
-      - name: Execute Automated Test Suite (Unit & Integration)
+      - name: Execute Automated Test Suite (Unit, Integration & Research)
         run: |
           cd backend
-          pytest -v tests/unit tests/integration/test_scorecard_and_benchmarks_api.py tests/integration/test_exports_and_webhooks_api.py tests/integration/test_e2e_pipeline.py
+          pytest -v tests/unit tests/integration/test_scorecard_and_benchmarks_api.py tests/integration/test_exports_and_webhooks_api.py tests/integration/test_e2e_pipeline.py ../research/tests
 
   frontend-verification:
     name: Frontend Quality & Production Build
