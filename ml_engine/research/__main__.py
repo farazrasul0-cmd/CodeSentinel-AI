@@ -13,6 +13,7 @@ from ml_engine.research.data.acquisition import (
     verify_dataset,
 )
 from ml_engine.research.data.audit import audit_dataset, generate_comparative_outputs
+from ml_engine.research.data.partitioning import prepare_dataset_partitions
 from ml_engine.research.data.provenance import ResearchPaths, load_manifest
 from ml_engine.research.data.registry import DATASET_REGISTRY
 
@@ -123,6 +124,12 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check (for synthetic fixtures)")
     imp.add_argument("--force", action="store_true", help="Allow replacing existing raw file")
 
+    prep = subparsers.add_parser("prepare", help="Freeze leakage-safe partitions for Phase 04")
+    prep.add_argument("--dataset", required=True, help="Dataset ID (kc1, jm1, or all)")
+    prep.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
+    prep.add_argument("--protocol", default=None, help="Optional path to protocol JSON")
+    prep.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check (for synthetic fixtures)")
+
     return parser
 
 
@@ -131,6 +138,29 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "data":
         return _cmd_data(args)
+    if args.command == "prepare":
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        proto = Path(args.protocol) if args.protocol else None
+        for ds in _resolve_datasets(args.dataset):
+            m = prepare_dataset_partitions(
+                ds,
+                seed=args.seed,
+                paths=paths,
+                protocol_path=proto,
+                verify_upstream_md5=not args.skip_md5,
+            )
+            ps = m["primary_split"]
+            cv = m["development_group_cv"]
+            ov = m["conventional_stratified_cv_comparator"]["overlap_audit"]
+            print(
+                f"[PREPARED] {m['dataset_id']} seed={m['seed']} "
+                f"dev={ps['development']['observations']} ({ps['actual_proportions']['development_pct']}%) "
+                f"holdout_LOCKED={ps['final_holdout_LOCKED']['observations']} ({ps['actual_proportions']['holdout_pct']}%) "
+                f"group_cv_k={cv['actual_n_splits']} (overlap=0) "
+                f"conv_cv_leaking_groups={ov['leaking_groups_crossing_folds']} "
+                f"({ov['leaking_observations_in_crossing_groups']} obs, {ov['pct_dev_obs_in_leaking_groups']}%)"
+            )
+        return 0
     parser.print_help()
     return 1
 
