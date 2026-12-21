@@ -40,11 +40,12 @@ jobs:
         run: |
           cd backend
           mypy app
+          mypy --follow-imports=silent ../ml_engine/research
 
       - name: Execute Automated Test Suite (Unit, Integration & Research)
         run: |
           cd backend
-          pytest -v tests/unit tests/integration/test_scorecard_and_benchmarks_api.py tests/integration/test_exports_and_webhooks_api.py tests/integration/test_e2e_pipeline.py ../research/tests
+          pytest -v tests/unit tests/integration ../research/tests
 
   frontend-verification:
     name: Frontend Quality & Production Build

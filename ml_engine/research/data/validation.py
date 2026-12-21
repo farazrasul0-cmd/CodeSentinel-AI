@@ -112,9 +112,9 @@ def validate_dataset_rows(arff: ArffDataset, spec: DatasetSpec) -> ValidationRes
 
     raw_true_count = 0
     raw_false_count = 0
-    invalid_numeric_counts = {name: 0 for name in feature_names}
-    infinite_counts = {name: 0 for name in feature_names}
-    negative_value_counts = {name: 0 for name in feature_names}
+    invalid_numeric_counts = dict.fromkeys(feature_names, 0)
+    infinite_counts = dict.fromkeys(feature_names, 0)
+    negative_value_counts = dict.fromkeys(feature_names, 0)
 
     for row_idx, raw_row in enumerate(arff.rows, start=1):
         row_id = make_row_id(spec.dataset_id, spec.dataset_version, row_idx)
