@@ -195,6 +195,21 @@ def test_end_to_end_experiment_determinism_and_no_overwrite(tmp_path: Path) -> N
     r0 = comp_df.iloc[0]
     assert np.isclose(r0["delta_average_precision"], r0["conv_average_precision_mean"] - r0["group_average_precision_mean"], atol=1e-5)
 
+    # OOF CSV preserves full-precision scores matching fold_metrics within 1e-6
+    oof_df = pd.read_csv(paths.runs_dir / "run-a" / "oof_predictions.csv")
+    fm_df = pd.read_csv(paths.runs_dir / "run-a" / "fold_metrics.csv")
+    for (ds, proto, mid, fld), grp in oof_df.groupby(["dataset_id", "protocol_id", "model_id", "fold"]):
+        ap_recomp = float(average_precision_score(grp["true_target"], grp["positive_score"]))
+        ap_saved = float(
+            fm_df[
+                (fm_df["dataset_id"] == ds)
+                & (fm_df["protocol_id"] == proto)
+                & (fm_df["model_id"] == mid)
+                & (fm_df["fold"] == fld)
+            ]["average_precision"].iloc[0]
+        )
+        assert abs(ap_recomp - ap_saved) <= 1e-6
+
     # Scanner model SHA-256 unchanged
     assert hashlib.sha256(SCANNER_MODEL_PATH.read_bytes()).hexdigest() == EXPECTED_SCANNER_MODEL_SHA256
 
