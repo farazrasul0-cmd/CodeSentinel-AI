@@ -1,0 +1,419 @@
+{
+  "schema_version": "research-partition-v1.0",
+  "dataset_id": "jm1",
+  "openml_id": 1053,
+  "dataset_version": 1,
+  "dataset_sha256": "8f3795e84e8755f1b21b4820c9f3286e60843d3f0a9751c595e0c47e786a7b52",
+  "protocol_version": "1.0.0",
+  "protocol_sha256": "1482a181137f717c9e8011e7bc1a3cc5ca24c51dfa050db45f3618d7bda222cc",
+  "code_revision": "7572244fde3e7d9efabf0a4c689ab16b1b4bf68a",
+  "generated_at": "2026-12-21T15:07:00.396287+00:00",
+  "seed": 42,
+  "feature_allowlist": [
+    "loc",
+    "v(g)",
+    "ev(g)",
+    "iv(g)",
+    "n",
+    "v",
+    "l",
+    "d",
+    "i",
+    "e",
+    "b",
+    "t",
+    "lOCode",
+    "lOComment",
+    "lOBlank",
+    "locCodeAndComment",
+    "uniq_Op",
+    "uniq_Opnd",
+    "total_Op",
+    "total_Opnd",
+    "branchCount"
+  ],
+  "holdout_status": "LOCKED_UNTIL_PHASE_11",
+  "primary_split": {
+    "algorithm": "StratifiedGroupKFold(n_splits=5, shuffle=True)",
+    "holdout_fold_index": 0,
+    "actual_proportions": {
+      "development_pct": 79.99,
+      "holdout_pct": 20.01
+    },
+    "overall": {
+      "observations": 10885,
+      "distinct_groups": 8824,
+      "defective_observations": 2106,
+      "non_defective_observations": 8779,
+      "defect_prevalence": 0.193477,
+      "pure_defective_groups": 1919,
+      "pure_non_defective_groups": 6817,
+      "conflicting_label_groups": 88,
+      "conflicting_label_observations": 889
+    },
+    "development": {
+      "observations": 8707,
+      "distinct_groups": 7065,
+      "defective_observations": 1684,
+      "non_defective_observations": 7023,
+      "defect_prevalence": 0.193408,
+      "pure_defective_groups": 1536,
+      "pure_non_defective_groups": 5461,
+      "conflicting_label_groups": 68,
+      "conflicting_label_observations": 652
+    },
+    "final_holdout_LOCKED": {
+      "observations": 2178,
+      "distinct_groups": 1759,
+      "defective_observations": 422,
+      "non_defective_observations": 1756,
+      "defect_prevalence": 0.193756,
+      "pure_defective_groups": 383,
+      "pure_non_defective_groups": 1356,
+      "conflicting_label_groups": 20,
+      "conflicting_label_observations": 237
+    },
+    "group_overlap_between_dev_and_holdout": 0
+  },
+  "development_group_cv": {
+    "algorithm": "StratifiedGroupKFold(n_splits=10, shuffle=True)",
+    "requested_n_splits": 10,
+    "actual_n_splits": 10,
+    "reduction_reason": "none",
+    "group_overlap_across_folds": 0,
+    "folds": [
+      {
+        "observations": 871,
+        "distinct_groups": 694,
+        "defective_observations": 169,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.19403,
+        "pure_defective_groups": 155,
+        "pure_non_defective_groups": 534,
+        "conflicting_label_groups": 5,
+        "conflicting_label_observations": 137,
+        "fold": 0
+      },
+      {
+        "observations": 869,
+        "distinct_groups": 702,
+        "defective_observations": 168,
+        "non_defective_observations": 701,
+        "defect_prevalence": 0.193326,
+        "pure_defective_groups": 152,
+        "pure_non_defective_groups": 546,
+        "conflicting_label_groups": 4,
+        "conflicting_label_observations": 109,
+        "fold": 1
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 703,
+        "defective_observations": 168,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.192882,
+        "pure_defective_groups": 151,
+        "pure_non_defective_groups": 542,
+        "conflicting_label_groups": 10,
+        "conflicting_label_observations": 48,
+        "fold": 2
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 711,
+        "defective_observations": 168,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.192882,
+        "pure_defective_groups": 155,
+        "pure_non_defective_groups": 551,
+        "conflicting_label_groups": 5,
+        "conflicting_label_observations": 32,
+        "fold": 3
+      },
+      {
+        "observations": 873,
+        "distinct_groups": 712,
+        "defective_observations": 170,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.194731,
+        "pure_defective_groups": 156,
+        "pure_non_defective_groups": 549,
+        "conflicting_label_groups": 7,
+        "conflicting_label_observations": 76,
+        "fold": 4
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 710,
+        "defective_observations": 168,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.192882,
+        "pure_defective_groups": 154,
+        "pure_non_defective_groups": 549,
+        "conflicting_label_groups": 7,
+        "conflicting_label_observations": 42,
+        "fold": 5
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 711,
+        "defective_observations": 168,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.192882,
+        "pure_defective_groups": 154,
+        "pure_non_defective_groups": 549,
+        "conflicting_label_groups": 8,
+        "conflicting_label_observations": 42,
+        "fold": 6
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 711,
+        "defective_observations": 169,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.19403,
+        "pure_defective_groups": 156,
+        "pure_non_defective_groups": 550,
+        "conflicting_label_groups": 5,
+        "conflicting_label_observations": 49,
+        "fold": 7
+      },
+      {
+        "observations": 869,
+        "distinct_groups": 709,
+        "defective_observations": 168,
+        "non_defective_observations": 701,
+        "defect_prevalence": 0.193326,
+        "pure_defective_groups": 153,
+        "pure_non_defective_groups": 549,
+        "conflicting_label_groups": 7,
+        "conflicting_label_observations": 48,
+        "fold": 8
+      },
+      {
+        "observations": 870,
+        "distinct_groups": 702,
+        "defective_observations": 168,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.193103,
+        "pure_defective_groups": 150,
+        "pure_non_defective_groups": 542,
+        "conflicting_label_groups": 10,
+        "conflicting_label_observations": 69,
+        "fold": 9
+      }
+    ]
+  },
+  "conventional_stratified_cv_comparator": {
+    "algorithm": "StratifiedKFold(n_splits=10, shuffle=True)",
+    "purpose": "RQ5_duplicate_leakage_comparison_only",
+    "overlap_audit": {
+      "total_dev_observations": 8707,
+      "total_dev_distinct_groups": 7065,
+      "repeated_predictor_groups_in_dev": 538,
+      "repeated_predictor_obs_in_dev": 2180,
+      "leaking_groups_crossing_folds": 501,
+      "leaking_observations_in_crossing_groups": 2106,
+      "pct_repeated_groups_leaking": 93.12,
+      "pct_dev_obs_in_leaking_groups": 24.19,
+      "per_fold_overlap": [
+        {
+          "fold": 0,
+          "overlapping_groups": 150,
+          "val_rows_in_overlapping_groups": 212,
+          "val_total_rows": 871
+        },
+        {
+          "fold": 1,
+          "overlapping_groups": 141,
+          "val_rows_in_overlapping_groups": 209,
+          "val_total_rows": 871
+        },
+        {
+          "fold": 2,
+          "overlapping_groups": 149,
+          "val_rows_in_overlapping_groups": 215,
+          "val_total_rows": 871
+        },
+        {
+          "fold": 3,
+          "overlapping_groups": 137,
+          "val_rows_in_overlapping_groups": 193,
+          "val_total_rows": 871
+        },
+        {
+          "fold": 4,
+          "overlapping_groups": 155,
+          "val_rows_in_overlapping_groups": 203,
+          "val_total_rows": 871
+        },
+        {
+          "fold": 5,
+          "overlapping_groups": 136,
+          "val_rows_in_overlapping_groups": 208,
+          "val_total_rows": 871
+        },
+        {
+          "fold": 6,
+          "overlapping_groups": 152,
+          "val_rows_in_overlapping_groups": 221,
+          "val_total_rows": 871
+        },
+        {
+          "fold": 7,
+          "overlapping_groups": 155,
+          "val_rows_in_overlapping_groups": 223,
+          "val_total_rows": 870
+        },
+        {
+          "fold": 8,
+          "overlapping_groups": 142,
+          "val_rows_in_overlapping_groups": 217,
+          "val_total_rows": 870
+        },
+        {
+          "fold": 9,
+          "overlapping_groups": 149,
+          "val_rows_in_overlapping_groups": 205,
+          "val_total_rows": 870
+        }
+      ]
+    },
+    "folds": [
+      {
+        "observations": 871,
+        "distinct_groups": 807,
+        "defective_observations": 168,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.192882,
+        "pure_defective_groups": 163,
+        "pure_non_defective_groups": 640,
+        "conflicting_label_groups": 4,
+        "conflicting_label_observations": 9,
+        "fold": 0
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 803,
+        "defective_observations": 168,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.192882,
+        "pure_defective_groups": 161,
+        "pure_non_defective_groups": 638,
+        "conflicting_label_groups": 4,
+        "conflicting_label_observations": 16,
+        "fold": 1
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 801,
+        "defective_observations": 168,
+        "non_defective_observations": 703,
+        "defect_prevalence": 0.192882,
+        "pure_defective_groups": 162,
+        "pure_non_defective_groups": 635,
+        "conflicting_label_groups": 4,
+        "conflicting_label_observations": 30,
+        "fold": 2
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 808,
+        "defective_observations": 169,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.19403,
+        "pure_defective_groups": 165,
+        "pure_non_defective_groups": 640,
+        "conflicting_label_groups": 3,
+        "conflicting_label_observations": 16,
+        "fold": 3
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 820,
+        "defective_observations": 169,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.19403,
+        "pure_defective_groups": 164,
+        "pure_non_defective_groups": 654,
+        "conflicting_label_groups": 2,
+        "conflicting_label_observations": 10,
+        "fold": 4
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 793,
+        "defective_observations": 169,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.19403,
+        "pure_defective_groups": 162,
+        "pure_non_defective_groups": 625,
+        "conflicting_label_groups": 6,
+        "conflicting_label_observations": 16,
+        "fold": 5
+      },
+      {
+        "observations": 871,
+        "distinct_groups": 799,
+        "defective_observations": 169,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.19403,
+        "pure_defective_groups": 164,
+        "pure_non_defective_groups": 631,
+        "conflicting_label_groups": 4,
+        "conflicting_label_observations": 30,
+        "fold": 6
+      },
+      {
+        "observations": 870,
+        "distinct_groups": 798,
+        "defective_observations": 168,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.193103,
+        "pure_defective_groups": 163,
+        "pure_non_defective_groups": 630,
+        "conflicting_label_groups": 5,
+        "conflicting_label_observations": 21,
+        "fold": 7
+      },
+      {
+        "observations": 870,
+        "distinct_groups": 791,
+        "defective_observations": 168,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.193103,
+        "pure_defective_groups": 164,
+        "pure_non_defective_groups": 624,
+        "conflicting_label_groups": 3,
+        "conflicting_label_observations": 20,
+        "fold": 8
+      },
+      {
+        "observations": 870,
+        "distinct_groups": 810,
+        "defective_observations": 168,
+        "non_defective_observations": 702,
+        "defect_prevalence": 0.193103,
+        "pure_defective_groups": 164,
+        "pure_non_defective_groups": 642,
+        "conflicting_label_groups": 4,
+        "conflicting_label_observations": 30,
+        "fold": 9
+      }
+    ]
+  },
+  "artifacts": {
+    "primary_split_csv": {
+      "relative_path": "research/data/interim/jm1/partitions/primary_split.csv",
+      "sha256": "4e2b0e520034193e21dd639acccdb38cba6a97f026c22dcc50ec8b759a4ab621"
+    },
+    "dev_group_cv_folds_csv": {
+      "relative_path": "research/data/interim/jm1/partitions/dev_group_cv_folds.csv",
+      "sha256": "78281a85dcedf358a29373f57a089bb240d954834ff3c1d8e495518534be2614"
+    },
+    "dev_conventional_cv_folds_csv": {
+      "relative_path": "research/data/interim/jm1/partitions/dev_conventional_cv_folds.csv",
+      "sha256": "04d84a3b8d3613327d003926b2dc62c268334bcb903eb7af4bd4a68387915124"
+    }
+  }
+}
