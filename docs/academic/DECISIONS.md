@@ -27,3 +27,9 @@ The approved design calls for explicit CLI experiments on verified, project-spec
 Use the [evidence register](EVIDENCE.md) to interpret every scanner claim. The 2,000-row implicit fallback was retired because file absence must never cause a write. Preserve explicit 2,500-row training as an isolated demo only. Preserve the legacy API paths, field names and response sections. Missing measurement fields now return null and detection methods are empty. Consumers must check availability before displaying metrics. No historical database migration was performed.
 
 Use a stored scan snapshot and versioned live recomputation with the same input contract. Rounding belongs at the presentation boundary. Codex assisted with implementation, regression tests, execution and documentation. No empirical experiment was conducted.
+
+## Phase 03 · 21 December 2026
+
+Acquired and verified authentic OpenML **KC1** (ID 1067 v1, 2,109 rows, SHA-256 `fe0ea9ab...`) and **JM1** (ID 1053 v1, 10,885 rows, SHA-256 `8f3795e8...`) datasets using a pure-Python ARFF parser (`arff-purepy-v1.0`) with atomic temp-file downloads, MD5/SHA-256 verification, and offline local import support. Documented four discrepancies between OpenML prose descriptions and actual file contents (including JM1's swapped class counts and 25 missing cells).
+
+Duplicate and conflicting-label observations (KC1: 20 conflicting groups / 253 rows; JM1: 88 conflicting groups / 889 rows) are preserved without majority voting and assigned canonical predictor `group_id` values for Phase 04 group-aware splitting. Raw datasets and interim caches remain gitignored; only provenance manifests, descriptive tables/figures, tests, and documentation are tracked. No splits, transformations, or models were fitted.

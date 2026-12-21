@@ -1,0 +1,3 @@
+dataset_id,unique_predictor_rows,identical_same_label_rows,conflicting_label_rows,distinct_predictor_vectors,conflicting_label_groups
+KC1,1015,841,253,1192,20
+JM1,8155,1841,889,8824,88

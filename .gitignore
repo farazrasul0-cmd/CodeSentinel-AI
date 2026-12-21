@@ -83,3 +83,5 @@ MVP_SCOPE.md
 # Local outputs only
 /ml_engine/serialized/demo/
 /research/runs/
+/research/data/raw/
+/research/data/interim/
