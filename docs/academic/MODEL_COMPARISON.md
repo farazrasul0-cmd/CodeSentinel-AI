@@ -24,7 +24,7 @@
 | 4 | `M2_GaussianNB` | 0.3609 ± 0.0253 | 0.6632 | 0.2312 | 0.4935 | 0.1520 | 0.1905 | 0.3562 | 256 / 263 / 6760 / 1428 |
 | 5 | `M3_KNN5` | 0.3098 ± 0.0313 | 0.6577 | 0.3105 | 0.3925 | 0.2608 | 0.1895 | 0.3007 | 439 / 717 / 6306 / 1245 |
 | 6 | `M1_DecisionTree` | 0.2958 ± 0.0287 | 0.6248 | 0.3333 | 0.3565 | 0.3142 | 0.1870 | 0.2935 | 529 / 956 / 6067 / 1155 |
-| 7 | `M0_DummyPrior` | 0.1934 ± 0.0005 | 0.5000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.1930 | 0 / 0 / 7023 / 1684 |
+| 7 | `M0_DummyPrior` | 0.1934 ± 0.0006 | 0.5000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.1930 | 0 / 0 / 7023 / 1684 |
 
 - **Provisional Candidates:** `M5_RandomForest` ranks #1 by mean fold AP on both KC1 (`0.4729`) and JM1 (`0.4166`), and is also the fixed model for Phase 07 review-effort evaluation.
 
@@ -49,7 +49,8 @@
 
 ### Interpretation & Error Analysis Summary
 - **High-capacity ensemble inflation:** `M5_RandomForest` shows substantial optimism under conventional CV (+2.55 pp AP on KC1; +4.17 pp AP on JM1). On JM1, `M5_RandomForest` achieves AP `0.5113` on `in_training_group` rows (8.02% prevalence) vs. `0.4405` on `absent_from_training_group` rows (22.95% prevalence).
-- **Non-uniform effects:** `M3_KNN5` drops in AP under conventional CV (-3.95 pp on KC1, -1.24 pp on JM1), reflecting conflicting-label neighbors and lower positive prevalence (KC1 `in_training_group` prevalence = 3.02%) rather than uniform inflation.
+- **Non-uniform effects:** `M3_KNN5` drops in AP under conventional CV (-3.95 pp on KC1, -1.24 pp on JM1), reflecting conflicting-label neighbors and subgroup prevalence differences (KC1 `in_training_group` prevalence = 3.02%) rather than uniform inflation. Note that low positive prevalence shifts the random/baseline AP and affects precision-recall interpretation, while perfect ranking remains capable of achieving AP = 1.0.
+- **Fold-Averaged vs. Pooled Aggregation:** Fold-averaged metrics weight each of the 10 folds equally, whereas pooled OOF metrics weight by fold sample/positive counts and evaluate a single threshold/ranking across all folds. For `M5_RandomForest` on KC1 (`TP=80, FP=93, TN=1333, FN=181`), pooled Precision = `80/173 = 0.4624`, Recall = `80/261 = 0.3065`, and F1 = `160/434 = 0.3687` (vs. fold means `0.5082`, `0.3067`, `0.3658`). For `M6_AdaBoost` on KC1 (`TP=45, FP=28, TN=1398, FN=216`), fold 0 has 27 positives while folds 1–9 have 26 positives each, so the unweighted arithmetic mean of fold recalls is `0.172650` (`0.1727`) while pooled recall is `45/261 = 0.172414` (`0.1724`).
 - **Error Analysis (`M5_RandomForest` `group_cv`):**
   - KC1: 80 TP, 93 FP, 1,333 TN, 181 FN; 165 of the 181 misses were shared across ≥5 models; 20 FN and 2 FP occurred in conflicting-label groups (241 dev rows).
   - JM1: 351 TP, 295 FP, 6,728 TN, 1,333 FN; 1,203 of the 1,333 misses were shared across ≥5 models; 107 FN and 4 FP occurred in conflicting-label groups (652 dev rows).

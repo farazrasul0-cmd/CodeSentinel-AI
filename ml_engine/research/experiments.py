@@ -366,7 +366,7 @@ def run_comparison_experiment(
                                 "protocol_id": protocol_id,
                                 "true_target": int(y_val[local_i]),
                                 "pred_target": int(y_pred[local_i]),
-                                "positive_score": round(float(y_score[local_i]), 8),
+                                "positive_score": float(y_score[local_i]),
                                 "score_type": spec.score_type,
                                 "train_group_overlap": overlap_flag,
                                 "run_id": run_id,
