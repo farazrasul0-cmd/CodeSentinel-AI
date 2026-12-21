@@ -20,6 +20,11 @@ from ml_engine.research.experiments import (
     compare_deterministic_runs,
     run_comparison_experiment,
 )
+from ml_engine.research.rules import (
+    compare_deterministic_rule_runs,
+    run_rules_experiment,
+)
+from ml_engine.research.rules_viz import generate_phase06_figures
 from ml_engine.research.visualization import generate_phase05_figures
 
 
@@ -143,6 +148,14 @@ def build_parser() -> argparse.ArgumentParser:
     cmp_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
     cmp_p.add_argument("--repro-run-id", default=None, help="Optional second run ID to verify determinism")
 
+    rules_p = subparsers.add_parser("rules", help="Run Phase 06 association rule mining and validation")
+    rules_p.add_argument("--dataset", required=True, help="Dataset ID (kc1, jm1, or all)")
+    rules_p.add_argument("--run-id", default="phase06-dev", help="Immutable rules run ID")
+    rules_p.add_argument("--config", default=None, help="Optional path to rules config JSON")
+    rules_p.add_argument("--figures-dir", default=None, help="Directory for PNG/SVG figures and CSVs")
+    rules_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
+    rules_p.add_argument("--repro-run-id", default=None, help="Optional second run ID to verify determinism")
+
     return parser
 
 
@@ -201,6 +214,40 @@ def main(argv: list[str] | None = None) -> int:
                 verify_upstream_md5=not args.skip_md5,
             )
             repro = compare_deterministic_runs(
+                paths.runs_dir / args.run_id,
+                paths.runs_dir / args.repro_run_id,
+            )
+            print(f"[REPRO-OK] {json.dumps(repro)}")
+        return 0
+    if args.command == "rules":
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        cfg_p = Path(args.config) if args.config else None
+        datasets = _resolve_datasets(args.dataset)
+        manifest = run_rules_experiment(
+            datasets=datasets,
+            run_id=args.run_id,
+            paths=paths,
+            config_path=cfg_p,
+            verify_upstream_md5=not args.skip_md5,
+        )
+        print(
+            f"[RULES] run_id={manifest['run_id']} pairs={manifest['counts']['dataset_fold_pairs']} "
+            f"parity={manifest['counts']['all_pairs_exact_parity']} "
+            f"fold_rules={manifest['counts']['total_fold_rules']} "
+            f"patterns={manifest['counts']['distinct_patterns']}"
+        )
+        if args.figures_dir:
+            figs = generate_phase06_figures(paths.runs_dir / args.run_id, Path(args.figures_dir))
+            print(f"[FIGURES] Generated {len(figs)} outputs in {args.figures_dir}")
+        if args.repro_run_id:
+            run_rules_experiment(
+                datasets=datasets,
+                run_id=args.repro_run_id,
+                paths=paths,
+                config_path=cfg_p,
+                verify_upstream_md5=not args.skip_md5,
+            )
+            repro = compare_deterministic_rule_runs(
                 paths.runs_dir / args.run_id,
                 paths.runs_dir / args.repro_run_id,
             )

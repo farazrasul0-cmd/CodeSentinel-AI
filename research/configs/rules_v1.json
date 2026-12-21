@@ -1,0 +1,59 @@
+{
+  "rules_config_version": "1.0.0",
+  "schema_version": "research-rules-config-v1.0",
+  "study_question": "RQ2: Which combinations of software metrics co-occur with defective modules and transfer across unseen predictor groups?",
+  "datasets": ["kc1", "jm1"],
+  "partition_protocol": "group_cv",
+  "features": [
+    "loc",
+    "v(g)",
+    "ev(g)",
+    "v",
+    "d",
+    "e"
+  ],
+  "binning": {
+    "method": "training_tertiles",
+    "quantiles": [0.3333333333333333, 0.6666666666666666],
+    "quantile_interpolation": "linear",
+    "boundary_inclusivity": "left_open_right_closed_except_lowest",
+    "labels_3_bins": ["LOW", "MED", "HIGH"],
+    "labels_2_bins": ["LOW", "HIGH"],
+    "label_1_bin": "CONST",
+    "label_missing": "MISSING"
+  },
+  "target_item": "defects=1",
+  "non_target_item": "defects=0",
+  "mining": {
+    "min_support": 0.02,
+    "min_joint_count": 20,
+    "effective_min_count": "max(20, ceil(0.02 * N_train))",
+    "min_confidence": 0.30,
+    "min_lift_exclusive": 1.0,
+    "min_antecedent_items": 1,
+    "max_antecedent_items": 3,
+    "max_itemset_size": 4
+  },
+  "redundancy_policy": {
+    "flag_redundant_supersets": true,
+    "criterion": "proper_subset_meets_training_thresholds_with_confidence_ge_superset"
+  },
+  "shortlist_policy": {
+    "min_training_folds": 6,
+    "min_evaluable_val_folds": 5,
+    "min_median_val_lift_exclusive": 1.0,
+    "sort_order": [
+      "-training_fold_count",
+      "-median_val_lift",
+      "-median_val_coverage",
+      "pattern_id"
+    ],
+    "max_shortlist": 5
+  },
+  "timing": {
+    "warmup_runs": 1,
+    "timed_repetitions": 5,
+    "alternating_order": true,
+    "summary_statistics": ["median", "iqr"]
+  }
+}
