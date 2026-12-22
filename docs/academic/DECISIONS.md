@@ -45,3 +45,7 @@ Executed the full 280-fit development CV experiment (`phase05-dev`, 145,516 OOF 
 ## Phase 06 · 22 December 2026
 
 Froze association rule protocol `rules_v1.json` over six native metrics (`loc`, `v(g)`, `ev(g)`, `v`, `d`, `e`) using fold-local training tertiles and mined all 20 `group_cv` dataset-fold pairs with both pure-Python **Apriori** and **FP-Growth**. Both algorithms achieved 100% frequent-itemset parity against an independent exhaustive counter across all 20 pairs (FP-Growth ~6.8× faster on KC1, ~11.5× faster on JM1). Stable non-redundant rules (`ev(g)=HIGH & loc=HIGH => defects=1` on KC1 with median val lift `2.6614`; `ev(g)=HIGH & loc=HIGH & v(g)=HIGH => defects=1` on JM1 with median val lift `2.0062`) transferred across all 10 validation folds. Final holdout remains locked until Phase 11.
+
+## Phase 07 · 22 December 2026
+
+Froze `effort_v1.json` (20% positive LOC budget, whole-module prefix stopping, ascending `row_id` tie-breaker) and evaluated 5 policies on `phase05-dev-v2` `M5_RandomForest` OOF scores. On KC1, `rf_score_per_loc` achieved `37.11%` mean recall (97/261 modules) vs. `33.72%` for `smallest_first` and `19.70%` random. On JM1, `smallest_first` (`35.63%`, 5,272 modules) slightly outperformed `rf_score_per_loc` (`35.16%`, 3,393 modules), reported plainly without tuning. Refitted `M5_RandomForest` reproduced saved OOF scores (`0.00e+00` diff) and TreeSHAP passed additivity (`8.48e-13` max diff). Final holdout remains locked until Phase 11.

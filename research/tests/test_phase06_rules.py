@@ -104,6 +104,24 @@ def test_validation_zero_matches_zero_positives_and_contradictory_prevention() -
     assert ev_nopos["undefined_reason"] == "zero_cohort_positives"
 
 
+def test_label_permutation_changes_target_only() -> None:
+    specs = {"loc": fit_fold_tertiles([1.0, 2.0, 5.0, 6.0, 9.0, 10.0], "loc")}
+    rows_orig = [
+        ValidatedRow(1, "r1", "false", 0, (1.0,), (), (), ()),
+        ValidatedRow(2, "r2", "false", 0, (2.0,), (), (), ()),
+        ValidatedRow(3, "r3", "true", 1, (9.0,), (), (), ()),
+        ValidatedRow(4, "r4", "true", 1, (10.0,), (), (), ()),
+    ]
+    txs_pred = encode_transactions(rows_orig, [("loc", 0)], specs, include_target=False)
+    ev1 = _eval_rule_on_cohort(frozenset({"loc=HIGH"}), txs_pred, [0, 0, 1, 1], ["g1", "g2", "g3", "g4"])
+    ev2 = _eval_rule_on_cohort(frozenset({"loc=HIGH"}), txs_pred, [1, 1, 0, 0], ["g1", "g2", "g3", "g4"])
+    assert ev1["count_x"] == ev2["count_x"] == 2
+    assert ev1["count_x_and_defective"] == 2
+    assert ev2["count_x_and_defective"] == 0
+    assert ev1["lift"] == pytest.approx(2.0)
+    assert ev2["lift"] == 0.0
+
+
 def test_end_to_end_rules_experiment_empty_rules_and_determinism(tmp_path: Path) -> None:
     paths = ResearchPaths(root=tmp_path / "research")
     paths.configs_dir.mkdir(parents=True, exist_ok=True)
