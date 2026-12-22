@@ -1,12 +1,12 @@
 # Academic project status
 
-**Phase 06 · PASS · 22 December 2026**
+**Phase 07 · PASS · 22 December 2026**
 
-The local branch `academic/web-data-mining` continues from the verified [Phase 05](phases/05.md) commit `ddbb1931d347a45f983d20c9857951973e00166d`. Completed Phase 06 association rule mining and validation (`phase06-dev`) across all 20 `group_cv` dataset-fold pairs for **KC1** and **JM1** with 100% Apriori / FP-Growth / exhaustive parity, deterministic reproducibility (`phase06-dev-repro`), and all **107 automated tests** passing (72 backend + 26 research + 9 frontend).
+The local branch `academic/web-data-mining` continues from the accepted [Phase 06](phases/06.md) commit `402d22374f6971104bcabb8352bca311daff81e3`. Completed Phase 07 review-effort evaluation (20% LOC budget across 5 policies + 1,000 random permutations/fold) and TreeSHAP explanations (`phase07-dev`) for **KC1** and **JM1**. All **111 automated tests** pass (72 backend + 30 research + 9 frontend).
 
 Working CLI command:
-- `python -m ml_engine.research rules --dataset all --run-id phase06-dev --figures-dir docs/academic/figures/phase06`
+- `python -m ml_engine.research effort --dataset all --run-id phase07-dev --oof-run-id phase05-dev-v2 --figures-dir docs/academic/figures/phase07`
 
-[Association rules](ASSOCIATION_RULES.md) · [Experiments](EXPERIMENTS.md) · [Model comparison](MODEL_COMPARISON.md) · [Protocol](PROTOCOL.md) · [Decisions](DECISIONS.md) · [Evidence register](EVIDENCE.md) · [Phase 06](phases/06.md)
+[Review effort & SHAP](REVIEW_EFFORT_AND_SHAP.md) · [Association rules](ASSOCIATION_RULES.md) · [Experiments](EXPERIMENTS.md) · [Model comparison](MODEL_COMPARISON.md) · [Protocol](PROTOCOL.md) · [Decisions](DECISIONS.md) · [Evidence register](EVIDENCE.md) · [Phase 07](phases/07.md)
 
-Next step: Phase 07 (evaluate 20% LOC review effort and TreeSHAP explanations) — awaiting explicit supervisory approval. Final holdout remains **LOCKED** until Phase 11.
+Next step: Phase 08 (explore clustering, optional) or Phase 09 (analytical SQLite store & read-only API) — awaiting explicit supervisory approval. Final holdout remains **LOCKED** until Phase 11.

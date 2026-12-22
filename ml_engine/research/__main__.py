@@ -16,6 +16,8 @@ from ml_engine.research.data.audit import audit_dataset, generate_comparative_ou
 from ml_engine.research.data.partitioning import prepare_dataset_partitions
 from ml_engine.research.data.provenance import ResearchPaths, load_manifest
 from ml_engine.research.data.registry import DATASET_REGISTRY
+from ml_engine.research.effort import run_effort_and_shap_experiment
+from ml_engine.research.effort_viz import generate_phase07_figures
 from ml_engine.research.experiments import (
     compare_deterministic_runs,
     run_comparison_experiment,
@@ -156,6 +158,14 @@ def build_parser() -> argparse.ArgumentParser:
     rules_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
     rules_p.add_argument("--repro-run-id", default=None, help="Optional second run ID to verify determinism")
 
+    eff_p = subparsers.add_parser("effort", help="Run Phase 07 review-effort and TreeSHAP")
+    eff_p.add_argument("--dataset", required=True, help="Dataset ID (kc1, jm1, or all)")
+    eff_p.add_argument("--run-id", default="phase07-dev", help="Immutable effort run ID")
+    eff_p.add_argument("--oof-run-id", default="phase05-dev-v2", help="Source Phase 05 OOF run ID")
+    eff_p.add_argument("--config", default=None, help="Optional path to effort config JSON")
+    eff_p.add_argument("--figures-dir", default=None, help="Directory for PNG/SVG figures and CSVs")
+    eff_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
+
     return parser
 
 
@@ -252,6 +262,27 @@ def main(argv: list[str] | None = None) -> int:
                 paths.runs_dir / args.repro_run_id,
             )
             print(f"[REPRO-OK] {json.dumps(repro)}")
+        return 0
+    if args.command == "effort":
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        cfg_p = Path(args.config) if args.config else None
+        datasets = _resolve_datasets(args.dataset)
+        manifest = run_effort_and_shap_experiment(
+            datasets=datasets,
+            run_id=args.run_id,
+            paths=paths,
+            config_path=cfg_p,
+            oof_run_id=args.oof_run_id,
+            verify_upstream_md5=not args.skip_md5,
+        )
+        v = manifest["verification"]
+        print(
+            f"[EFFORT+SHAP] run_id={manifest['run_id']} score_repro_diff={v['max_score_reproduction_diff']:.2e} "
+            f"shap_add_diff={v['max_shap_additivity_diff']:.2e} exclusions={v['exclusions_count']}"
+        )
+        if args.figures_dir:
+            figs = generate_phase07_figures(paths.runs_dir / args.run_id, Path(args.figures_dir))
+            print(f"[FIGURES] Generated {len(figs)} outputs in {args.figures_dir}")
         return 0
     parser.print_help()
     return 1
