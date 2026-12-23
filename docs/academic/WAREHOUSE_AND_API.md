@@ -1,6 +1,6 @@
 # Analytical SQLite Warehouse & Read-Only Research API (Phase 09)
 
-**Schema Version:** `research-warehouse-v1.0`  
+**Schema Version:** `research-warehouse-v1.1`  
 **Default Database Path (gitignored):** `research/warehouse/research_warehouse.sqlite3`  
 **Collection ID:** `dev-v1` (Development-only; `final_holdout_LOCKED` excluded everywhere)  
 
@@ -54,6 +54,6 @@ erDiagram
 - `GET /api/v1/research/collections/{collection_id}/rules?dataset_id=kc1`
 - `GET /api/v1/research/collections/{collection_id}/effort?dataset_id=kc1&loc_fraction=0.20`
 - `GET /api/v1/research/collections/{collection_id}/explanations?dataset_id=kc1`
-- `GET /api/v1/research/collections/{collection_id}/clusters?dataset_id=jm1`
+- `GET /api/v1/research/collections/{collection_id}/clusters?dataset_id=jm1` (supports optional paginated `include_pca=true` and `include_memberships=true`)
 
 All queries use read-only SQLite URIs (`?mode=ro`, `PRAGMA query_only = ON`), parameterized bindings, allowlisted filters/sort fields, and deterministic `ORDER BY`. Missing or incompatible databases return HTTP `503` without creating any file.

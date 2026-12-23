@@ -889,6 +889,9 @@ def compare_deterministic_clustering_runs(
     missing_req = required_keys - keys_a
     if missing_req:
         raise AssertionError(f"Missing required artifact keys: {sorted(missing_req)}")
+    unexpected_keys = keys_a - required_keys
+    if unexpected_keys:
+        raise AssertionError(f"Unexpected undeclared artifact keys: {sorted(unexpected_keys)}")
 
     # Recompute actual file SHA-256 against each manifest's declared checksums
     for label, rdir, man in (("run_a", run_dir_a, m_a), ("run_b", run_dir_b, m_b)):

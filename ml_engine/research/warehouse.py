@@ -230,96 +230,56 @@ def _verify_existing_warehouse_identity(db_path: Path) -> None:
         conn.close()
 
 
-def _compute_logical_content_digest_from_tuples(
-    dev_obs: list[tuple[Any, ...]],
-    oof_recs: list[tuple[Any, ...]],
-    fold_metrics: list[tuple[Any, ...]],
-    effort_curves: list[tuple[Any, ...]],
-    cluster_mem: list[tuple[Any, ...]],
-) -> str:
-    """Compute a deterministic SHA-256 over key stored row tuples."""
-    h = hashlib.sha256()
-    for section, rows in (
-        ("dev_obs", sorted(dev_obs, key=lambda r: (r[1], r[2]))),
-        ("oof", sorted(oof_recs, key=lambda r: (r[2], r[3], r[4], r[5]))),
-        ("fold_metrics", sorted(fold_metrics, key=lambda r: (r[2], r[3], r[4], r[5]))),
-        ("effort_curves", sorted(effort_curves, key=lambda r: (r[2], r[3], r[4]))),
-        ("cluster_mem", sorted(cluster_mem, key=lambda r: (r[2], r[3]))),
-    ):
-        h.update(section.encode("utf-8"))
-        for r in rows:
-            h.update(json.dumps(r, separators=(",", ":")).encode("utf-8"))
-    return h.hexdigest()
+COLLECTION_SCOPED_TABLES: tuple[tuple[str, str], ...] = (
+    ("dim_component_runs", "stage"),
+    ("dim_artifact_digests", "stage, relative_path"),
+    ("dim_datasets", "dataset_id"),
+    ("dim_protocols", "protocol_id"),
+    ("dim_dev_observations", "dataset_id, row_id"),
+    ("dim_models", "model_id"),
+    ("dim_policies", "policy_id"),
+    ("fact_oof_predictions", "run_id, dataset_id, protocol_id, model_id, row_id"),
+    ("fact_model_fold_metrics", "run_id, dataset_id, protocol_id, model_id, fold"),
+    ("fact_model_summaries", "run_id, dataset_id, protocol_id, model_id"),
+    ("fact_protocol_comparison", "run_id, dataset_id, model_id"),
+    ("fact_leakage_subgroups", "run_id, dataset_id, model_id, subgroup"),
+    ("fact_classification_curves", "run_id, dataset_id, protocol_id, model_id, curve_type, point_index"),
+    ("fact_rule_bins", "run_id, dataset_id, fold, feature_name"),
+    ("fact_itemset_parity", "run_id, dataset_id, fold"),
+    ("fact_rule_runtime", "run_id, dataset_id, fold"),
+    ("fact_rules_fold_evaluation", "run_id, dataset_id, fold, exact_rule_id"),
+    ("fact_rule_stability", "run_id, dataset_id, pattern_id"),
+    ("fact_rule_shortlist", "run_id, dataset_id, shortlist_rank"),
+    ("fact_effort_fold_results", "run_id, dataset_id, fold, policy"),
+    ("fact_effort_summaries", "run_id, dataset_id, policy"),
+    ("fact_effort_curves", "run_id, dataset_id, policy, loc_fraction"),
+    ("fact_random_fold_curve_details", "run_id, dataset_id, fold, loc_fraction"),
+    ("fact_shap_fold_importance", "run_id, dataset_id, fold, feature_name"),
+    ("fact_shap_global_importance", "run_id, dataset_id, feature_name"),
+    ("fact_shap_local_examples", "run_id, dataset_id, example_role"),
+    ("fact_kmeans_per_fit", "run_id, dataset_id, k, seed"),
+    ("fact_kmeans_by_k", "run_id, dataset_id, k"),
+    ("fact_dbscan_grid", "run_id, dataset_id, min_samples, eps_percentile"),
+    ("fact_cluster_memberships", "run_id, dataset_id, row_id"),
+    ("fact_cluster_pca_coords", "run_id, dataset_id, row_id"),
+    ("fact_cluster_profiles", "run_id, dataset_id, algorithm, method, cluster_id"),
+)
 
 
-def _compute_logical_content_digest_from_sql(
+def _compute_collection_integrity_from_sql(
     conn: sqlite3.Connection,
     collection_id: str,
 ) -> tuple[dict[str, int], str]:
-    """Recompute actual row counts and logical content SHA-256 from SQLite."""
-    counts = {
-        "dev_observations": conn.execute(
-            "SELECT COUNT(*) FROM dim_dev_observations WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "oof_predictions": conn.execute(
-            "SELECT COUNT(*) FROM fact_oof_predictions WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "model_fold_metrics": conn.execute(
-            "SELECT COUNT(*) FROM fact_model_fold_metrics WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "itemset_parity": conn.execute(
-            "SELECT COUNT(*) FROM fact_itemset_parity WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "effort_fold_results": conn.execute(
-            "SELECT COUNT(*) FROM fact_effort_fold_results WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "effort_summaries": conn.execute(
-            "SELECT COUNT(*) FROM fact_effort_summaries WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "effort_curves": conn.execute(
-            "SELECT COUNT(*) FROM fact_effort_curves WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "random_fold_curve_details": conn.execute(
-            "SELECT COUNT(*) FROM fact_random_fold_curve_details WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-        "cluster_memberships": conn.execute(
-            "SELECT COUNT(*) FROM fact_cluster_memberships WHERE collection_id = ?", (collection_id,)
-        ).fetchone()[0],
-    }
-
+    """Recompute deterministic row counts and logical content SHA-256 across all 32 collection tables."""
+    counts: dict[str, int] = {}
     h = hashlib.sha256()
-    queries = (
-        (
-            "dev_obs",
-            (
-                "SELECT collection_id, dataset_id, row_id, group_id, partition_name, group_cv_fold, conventional_cv_fold, target, loc "
-                "FROM dim_dev_observations WHERE collection_id = ? ORDER BY dataset_id, row_id"
-            ),
-        ),
-        (
-            "oof",
-            (
-                "SELECT collection_id, run_id, dataset_id, protocol_id, model_id, row_id, fold, group_id, true_target, pred_target, positive_score, score_type, train_group_overlap "
-                "FROM fact_oof_predictions WHERE collection_id = ? ORDER BY dataset_id, protocol_id, model_id, row_id"
-            ),
-        ),
-        (
-            "fold_metrics",
-            "SELECT * FROM fact_model_fold_metrics WHERE collection_id = ? ORDER BY dataset_id, protocol_id, model_id, fold",
-        ),
-        (
-            "effort_curves",
-            "SELECT * FROM fact_effort_curves WHERE collection_id = ? ORDER BY dataset_id, policy, loc_fraction",
-        ),
-        (
-            "cluster_mem",
-            "SELECT * FROM fact_cluster_memberships WHERE collection_id = ? ORDER BY dataset_id, row_id",
-        ),
-    )
-    for section, sql in queries:
-        h.update(section.encode("utf-8"))
-        for row in conn.execute(sql, (collection_id,)):
-            h.update(json.dumps(list(row), separators=(",", ":")).encode("utf-8"))
+    for table_name, order_cols in COLLECTION_SCOPED_TABLES:
+        sql = f"SELECT * FROM {table_name} WHERE collection_id = ? ORDER BY {order_cols}"
+        rows = conn.execute(sql, (collection_id,)).fetchall()
+        counts[table_name] = len(rows)
+        h.update(table_name.encode("utf-8"))
+        for row in rows:
+            h.update(json.dumps(list(row), separators=(",", ":"), allow_nan=False).encode("utf-8"))
     return counts, h.hexdigest()
 
 
@@ -451,6 +411,22 @@ def ingest_collection(
         part_manifest_path = resolved.manifests_dir / f"{ds_id}.partition.manifest.json"
         pm_bytes = part_manifest_path.read_bytes()
         pm = json.loads(pm_bytes.decode("utf-8"))
+        if pm.get("protocol_sha256") != m05.get("protocol_sha256"):
+            raise ValueError(
+                f"{ds_id}: phase05 protocol_sha256 '{m05.get('protocol_sha256')}' "
+                f"does not match partition manifest protocol_sha256 '{pm.get('protocol_sha256')}'"
+            )
+        proto_cfg = resolved.configs_dir / "protocol_v1.json"
+        if proto_cfg.is_file():
+            proto_file_sha = compute_sha256(proto_cfg.read_bytes())
+            if pm.get("protocol_sha256") != proto_file_sha:
+                raise ValueError(
+                    f"{ds_id}: partition protocol_sha256 '{pm.get('protocol_sha256')}' "
+                    f"does not match protocol_v1.json '{proto_file_sha}'"
+                )
+        ds_meta_05 = m05.get("datasets", {}).get(ds_id, {})
+        if isinstance(ds_meta_05, dict) and ds_meta_05.get("dataset_sha256") and ds_meta_05["dataset_sha256"] != pm.get("dataset_sha256"):
+            raise ValueError(f"{ds_id}: phase05 dataset_sha256 mismatch vs partition manifest")
         part_dir = resolved.interim_dataset_dir(ds_id) / "partitions"
 
         # Verify actual partition CSV hashes against partition manifest before parsing verified bytes
@@ -919,20 +895,51 @@ def ingest_collection(
                     )
                 )
 
-    expected_counts = {
-        "dev_observations": len(dev_obs_records),
-        "oof_predictions": len(oof_records),
-        "model_fold_metrics": len(fold_metric_records),
-        "itemset_parity": len(ip_df),
-        "effort_fold_results": len(ef_df),
-        "effort_summaries": len(es_df),
-        "effort_curves": len(effort_curve_records),
-        "random_fold_curve_details": len(rand_df),
-        "cluster_memberships": len(cluster_mem_records),
-    }
-    logical_content_sha = _compute_logical_content_digest_from_tuples(
-        dev_obs_records, oof_records, fold_metric_records, effort_curve_records, cluster_mem_records
+    sl_rows_count = sum(len(items) for items in sl_json.values())
+    curve_pt_count = sum(
+        len(cdata.get("pr", [])) + len(cdata.get("roc", []))
+        for cdata in curves_json.values()
     )
+    sh_ex_count = sum(
+        1
+        for role_map in sh_ex_json.values()
+        for rec in role_map.values()
+        if rec is not None
+    )
+    expected_counts = {
+        "dim_component_runs": 4 if m08 is not None else 3,
+        "dim_artifact_digests": len(v05) + len(v06) + len(v07) + len(v08),
+        "dim_datasets": len(ds_records),
+        "dim_protocols": 2,
+        "dim_dev_observations": len(dev_obs_records),
+        "dim_models": len(MODEL_SPECS),
+        "dim_policies": 5,
+        "fact_oof_predictions": len(oof_records),
+        "fact_model_fold_metrics": len(fold_metric_records),
+        "fact_model_summaries": len(ms_df),
+        "fact_protocol_comparison": len(pc_df),
+        "fact_leakage_subgroups": len(ls_df),
+        "fact_classification_curves": curve_pt_count,
+        "fact_rule_bins": len(rb_df),
+        "fact_itemset_parity": len(ip_df),
+        "fact_rule_runtime": len(rt_df),
+        "fact_rules_fold_evaluation": len(re_df),
+        "fact_rule_stability": len(rs_df),
+        "fact_rule_shortlist": sl_rows_count,
+        "fact_effort_fold_results": len(ef_df),
+        "fact_effort_summaries": len(es_df),
+        "fact_effort_curves": len(effort_curve_records),
+        "fact_random_fold_curve_details": len(rand_df),
+        "fact_shap_fold_importance": len(sf_df),
+        "fact_shap_global_importance": len(sg_df),
+        "fact_shap_local_examples": sh_ex_count,
+        "fact_kmeans_per_fit": len(kpf_records),
+        "fact_kmeans_by_k": len(kbk_records),
+        "fact_dbscan_grid": len(dbg_records),
+        "fact_cluster_memberships": len(cluster_mem_records),
+        "fact_cluster_pca_coords": len(cluster_pca_records),
+        "fact_cluster_profiles": len(prof_records),
+    }
 
     # 4. Verify target DB identity BEFORE opening write transaction
     db_existed = target_db.exists()
@@ -952,24 +959,29 @@ def ingest_collection(
             )
 
         existing = conn.execute(
-            "SELECT manifest_sha256, logical_content_sha256 FROM dim_collections WHERE collection_id = ?",
+            "SELECT manifest_sha256, expected_counts_json, logical_content_sha256 "
+            "FROM dim_collections WHERE collection_id = ?",
             (collection_id,),
         ).fetchone()
         if existing is not None:
             if existing[0] == collection_manifest_sha:
-                # Recompute actual SQL counts and content hash before returning noop!
-                act_counts, act_sha = _compute_logical_content_digest_from_sql(conn, collection_id)
-                if act_counts != expected_counts or act_sha != existing[1]:
+                # Recompute actual SQL counts and content hash across ALL 32 tables before returning noop!
+                act_counts, act_sha = _compute_collection_integrity_from_sql(conn, collection_id)
+                if (
+                    act_counts != expected_counts
+                    or act_counts != json.loads(existing[1])
+                    or act_sha != existing[2]
+                ):
                     raise ValueError(
                         f"Existing collection '{collection_id}' is damaged/corrupted "
-                        f"(counts {act_counts} != {expected_counts} or digest mismatch). "
+                        f"(counts or logical content digest mismatch). "
                         f"Use 'warehouse rebuild' into a new target rather than repeating ingest."
                     )
                 return {
                     "status": "noop",
                     "collection_id": collection_id,
                     "manifest_sha256": collection_manifest_sha,
-                    "logical_content_sha256": logical_content_sha,
+                    "logical_content_sha256": act_sha,
                     "db_path": str(target_db),
                 }
             raise ValueError(
@@ -1028,7 +1040,7 @@ def ingest_collection(
                 1 if m08 is not None else 0,
                 collection_manifest_sha,
                 json.dumps(expected_counts, sort_keys=True),
-                logical_content_sha,
+                "",
                 now_utc,
                 description,
             ),
@@ -1343,10 +1355,16 @@ def ingest_collection(
             conn.executemany("INSERT INTO fact_cluster_pca_coords VALUES (?, ?, ?, ?, ?, ?, ?, ?)", cluster_pca_records)
             conn.executemany("INSERT INTO fact_cluster_profiles VALUES (" + ",".join(["?"] * 19) + ")", prof_records)
 
-        # Verify stored rows before committing!
-        act_counts, act_sha = _compute_logical_content_digest_from_sql(conn, collection_id)
-        if act_counts != expected_counts or act_sha != logical_content_sha:
-            raise AssertionError("Post-insert SQL content verification failed before commit")
+        # Verify stored rows across all 32 tables and record logical_content_sha256 before committing!
+        act_counts, logical_content_sha = _compute_collection_integrity_from_sql(conn, collection_id)
+        if act_counts != expected_counts:
+            raise AssertionError(
+                f"Post-insert SQL row count verification failed: {act_counts} != {expected_counts}"
+            )
+        conn.execute(
+            "UPDATE dim_collections SET logical_content_sha256 = ? WHERE collection_id = ?",
+            (logical_content_sha, collection_id),
+        )
 
         conn.execute("COMMIT;")
         return {
@@ -1404,7 +1422,7 @@ def verify_warehouse_collection(
 
         expected_counts = json.loads(col[5])
         expected_logical_sha = str(col[6])
-        actual_counts, actual_logical_sha = _compute_logical_content_digest_from_sql(conn, collection_id)
+        actual_counts, actual_logical_sha = _compute_collection_integrity_from_sql(conn, collection_id)
         if actual_counts != expected_counts:
             raise AssertionError(f"Stored row count mismatch: {actual_counts} != {expected_counts}")
         if actual_logical_sha != expected_logical_sha:
@@ -1446,6 +1464,28 @@ def rebuild_warehouse_collection(
                 f"Target '{target_db}' already exists. Pass replace=True (or --replace) to overwrite after verification."
             )
         _verify_existing_warehouse_identity(target_db)
+        for j_sfx in ("-wal", "-journal"):
+            jp = Path(str(target_db) + j_sfx)
+            if jp.exists() and jp.stat().st_size > 0:
+                raise ValueError(
+                    f"Refusing to replace '{target_db}' with active journal/WAL '{jp.name}'; rebuild into a fresh path."
+                )
+        ro_conn = sqlite3.connect(f"file:{target_db.resolve().as_posix()}?mode=ro", uri=True)
+        try:
+            other_cols = [
+                r[0]
+                for r in ro_conn.execute(
+                    "SELECT collection_id FROM dim_collections WHERE collection_id != ?",
+                    (collection_id,),
+                ).fetchall()
+            ]
+        finally:
+            ro_conn.close()
+        if other_cols:
+            raise ValueError(
+                f"Refusing to replace '{target_db}' because it contains other collections {sorted(other_cols)}; "
+                f"rebuild into a fresh output path instead."
+            )
 
     target_db.parent.mkdir(parents=True, exist_ok=True)
     tmp_db = target_db.with_name(f".{target_db.name}.{uuid.uuid4().hex}.tmp")

@@ -65,3 +65,7 @@ Built the separate gitignored SQLite analytical warehouse (`research-warehouse-v
 ## Phase 09.1 · 23 December 2026
 
 Hardened `warehouse.py` and `__main__.py` to eliminate pre-validation unlinking, enforce `logical_content_sha256` verification on `verify` and `noop`, verify all partition CSVs and in-memory bytes, validate OOF folds/targets/confusion counts and all 101 deterministic/random effort curves, fix `audit_repeated_group_rows` (`1,094` KC1, `2,730` JM1), add typed Pydantic response models in `backend/app/schemas/research.py`, and commit `warehouse reconcile`.
+
+## Phase 09.2 · 23 December 2026
+
+Bumped the warehouse contract to `research-warehouse-v1.1` (rejecting both earlier `v1.0` layouts), expanded `COLLECTION_SCOPED_TABLES` to cover all 32 collection-scoped tables in one shared integrity check, refused `rebuild --replace` when unrelated collections exist, bound Phase 05 `protocol_sha256` to the frozen partition manifests, and restored all 36 derived Source-SQL-API checks in `reconcile.py`.

@@ -126,7 +126,7 @@ def test_missing_and_incompatible_warehouse_return_503_without_creating_file(tmp
         bad_db = tmp_path / "bad_schema.sqlite3"
         conn = sqlite3.connect(str(bad_db))
         conn.execute("CREATE TABLE schema_metadata (schema_version TEXT PRIMARY KEY)")
-        conn.execute("INSERT INTO schema_metadata VALUES ('old-v0')")
+        conn.execute("INSERT INTO schema_metadata VALUES ('research-warehouse-v1.0')")
         conn.commit()
         conn.close()
         app.dependency_overrides[get_research_db_path] = lambda: bad_db
