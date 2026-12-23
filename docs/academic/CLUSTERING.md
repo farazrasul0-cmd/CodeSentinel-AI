@@ -98,7 +98,7 @@ Note: Non-noise silhouettes across different retained populations (varying cover
 ## 6. Methodological Interpretation and Limitations
 
 1. **Duplicate-dominated density clusters:** In `KC1`, DBSCAN Cluster 1 (`n=133`) has only `33` distinct predictor groups and a single repeated vector accounts for `54.89%` (`73/133`) of the cluster (`v=0, d=0, e=0` small stubs).
-2. **Zero-Halstead subpopulation in JM1:** Both `JM1` K-means C2 (`n=1,114`) and DBSCAN C1 (`n=1,110`) isolate modules with `loc` ~ `27` but `0.0` for Halstead `v, d, e, b, t`, reflecting a distinct measurement/tooling regime (`22.7%` defect prevalence).
+2. **Zero-Halstead subpopulation in JM1:** Both `JM1` K-means C2 (`n=1,114`) and DBSCAN C1 (`n=1,110`) isolate modules with `loc` ~ `27` whose recorded Halstead `v, d, e, b, t` values are `0.0` (`22.7%` defect prevalence). This is reported strictly as an empirical observation in the source dataset; whether it reflects a measurement or tooling artifact is an unverified hypothesis outside the scope of this dataset.
 3. **High-complexity outliers:** DBSCAN noise (`-1`) captures high-LOC, high-complexity modules (`KC1` `31.09%` prevalence; `JM1` `50.00%` prevalence), but these are sparse tail points rather than a dense cluster.
 4. **No causal or predictive claims:** Moderate silhouettes (`0.34–0.50`) reflect continuous, strongly right-skewed and collinear software metrics rather than sharply separated discrete classes. High silhouette alone does not establish risk groups, and these exploratory results do not alter RQ1–RQ3.
 

@@ -165,6 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
     eff_p.add_argument("--config", default=None, help="Optional path to effort config JSON")
     eff_p.add_argument("--figures-dir", default=None, help="Directory for PNG/SVG figures and CSVs")
     eff_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
+    eff_p.add_argument("--reuse-shap-run-id", default=None, help="Reuse verified SHAP artifacts from an earlier run")
 
     clu_p = subparsers.add_parser("cluster", help="Run Phase 08 exploratory clustering")
     clu_p.add_argument("--dataset", required=True, help="Dataset ID (kc1, jm1, or all)")
@@ -173,6 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
     clu_p.add_argument("--figures-dir", default=None, help="Directory for PNG/SVG figures and CSVs")
     clu_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
     clu_p.add_argument("--repro-run-id", default=None, help="Optional second run ID to verify determinism")
+    clu_p.add_argument("--supersedes-run-id", default=None, help="Optional prior run ID superseded by this run")
 
     return parser
 
@@ -282,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
             config_path=cfg_p,
             oof_run_id=args.oof_run_id,
             verify_upstream_md5=not args.skip_md5,
+            reuse_shap_run_id=args.reuse_shap_run_id,
         )
         v = manifest["verification"]
         print(
@@ -308,6 +311,7 @@ def main(argv: list[str] | None = None) -> int:
             paths=paths,
             config_path=cfg_p,
             verify_upstream_md5=not args.skip_md5,
+            supersedes_run_id=args.supersedes_run_id,
         )
         for ds_id, ds_info in manifest["datasets"].items():
             km = ds_info["kmeans"]
@@ -327,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
                 paths=paths,
                 config_path=cfg_p,
                 verify_upstream_md5=not args.skip_md5,
+                supersedes_run_id=args.supersedes_run_id,
             )
             repro = compare_deterministic_clustering_runs(
                 paths.runs_dir / args.run_id,
