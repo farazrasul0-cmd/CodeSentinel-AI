@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS dim_collections (
     holdout_excluded INTEGER NOT NULL CHECK (holdout_excluded = 1),
     has_clustering INTEGER NOT NULL CHECK (has_clustering IN (0, 1)),
     manifest_sha256 TEXT NOT NULL,
+    expected_counts_json TEXT NOT NULL,
+    logical_content_sha256 TEXT NOT NULL,
     created_at TEXT NOT NULL,
     description TEXT NOT NULL
 );
@@ -70,9 +72,10 @@ CREATE TABLE IF NOT EXISTS dim_datasets (
     partition_manifest_git_sha256 TEXT,
     partition_manifest_disk_sha256 TEXT NOT NULL,
     protocol_sha256 TEXT NOT NULL,
-    audit_missing_cells INTEGER NOT NULL CHECK (audit_missing_cells >= 0),
-    audit_repeated_group_rows INTEGER NOT NULL CHECK (audit_repeated_group_rows >= 0),
-    audit_conflicting_groups INTEGER NOT NULL CHECK (audit_conflicting_groups >= 0),
+    audit_missing_cells INTEGER CHECK (audit_missing_cells IS NULL OR audit_missing_cells >= 0),
+    audit_repeated_group_rows INTEGER CHECK (audit_repeated_group_rows IS NULL OR audit_repeated_group_rows >= 0),
+    audit_conflicting_groups INTEGER CHECK (audit_conflicting_groups IS NULL OR audit_conflicting_groups >= 0),
+    audit_availability_reason TEXT,
     PRIMARY KEY (collection_id, dataset_id),
     FOREIGN KEY (collection_id) REFERENCES dim_collections(collection_id) ON DELETE RESTRICT
 );

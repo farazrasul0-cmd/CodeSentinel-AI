@@ -22,11 +22,12 @@ def _seed_test_warehouse(db_path: Path, *, has_clustering: bool = False) -> None
         CREATE TABLE dim_collections (
             collection_id TEXT PRIMARY KEY, collection_version TEXT NOT NULL, status TEXT NOT NULL,
             evidence_scope TEXT NOT NULL, holdout_excluded INTEGER NOT NULL, has_clustering INTEGER NOT NULL,
-            manifest_sha256 TEXT NOT NULL, created_at TEXT NOT NULL, description TEXT NOT NULL
+            manifest_sha256 TEXT NOT NULL, expected_counts_json TEXT NOT NULL, logical_content_sha256 TEXT NOT NULL,
+            created_at TEXT NOT NULL, description TEXT NOT NULL
         );
         INSERT INTO dim_collections VALUES
-            ('dev-test', '1.0.0', 'completed', 'development_only', 1, {1 if has_clustering else 0}, 'sha1', '2026-12-23T00:00:00Z', 'test'),
-            ('draft-wip', '1.0.0', 'running', 'development_only', 1, 0, 'sha2', '2026-12-23T00:00:00Z', 'wip');
+            ('dev-test', '1.0.0', 'completed', 'development_only', 1, {1 if has_clustering else 0}, 'sha1', '{{}}', 'log1', '2026-12-23T00:00:00Z', 'test'),
+            ('draft-wip', '1.0.0', 'running', 'development_only', 1, 0, 'sha2', '{{}}', 'log2', '2026-12-23T00:00:00Z', 'wip');
 
         CREATE TABLE dim_component_runs (
             collection_id TEXT NOT NULL, stage TEXT NOT NULL, run_id TEXT NOT NULL,
@@ -49,12 +50,13 @@ def _seed_test_warehouse(db_path: Path, *, has_clustering: bool = False) -> None
             raw_row_count INTEGER NOT NULL, valid_row_count INTEGER NOT NULL, dev_row_count INTEGER NOT NULL,
             dev_positive_count INTEGER NOT NULL, dev_group_count INTEGER NOT NULL, holdout_locked_row_count INTEGER NOT NULL,
             partition_manifest_git_sha256 TEXT, partition_manifest_disk_sha256 TEXT NOT NULL,
-            protocol_sha256 TEXT NOT NULL, audit_missing_cells INTEGER NOT NULL,
-            audit_repeated_group_rows INTEGER NOT NULL, audit_conflicting_groups INTEGER NOT NULL,
+            protocol_sha256 TEXT NOT NULL, audit_missing_cells INTEGER,
+            audit_repeated_group_rows INTEGER, audit_conflicting_groups INTEGER,
+            audit_availability_reason TEXT,
             PRIMARY KEY (collection_id, dataset_id)
         );
         INSERT INTO dim_datasets VALUES
-            ('dev-test', 'kc1', 'kc1', 1067, 1, 'rawsha', 2109, 2109, 1687, 261, 955, 422, NULL, 'pmsha', 'psha', 0, 1094, 20);
+            ('dev-test', 'kc1', 'kc1', 1067, 1, 'rawsha', 2109, 2109, 1687, 261, 955, 422, NULL, 'pmsha', 'psha', 0, 1094, 20, NULL);
 
         CREATE TABLE dim_protocols (
             collection_id TEXT NOT NULL, protocol_id TEXT NOT NULL, protocol_sha256 TEXT NOT NULL,
@@ -176,7 +178,9 @@ def test_read_only_research_api_filtering_pagination_and_existing_routes(tmp_pat
         assert prov_r.status_code == 200
         assert "sqlite3" not in prov_r.text
 
-        # Existing benchmark route unaffected
+        # Existing benchmark route unaffected & attempted writes rejected
         assert client.get("/api/v1/benchmarks/experiments").status_code == 200
+        assert client.post("/api/v1/research/collections").status_code == 405
+        assert client.delete("/api/v1/research/collections/dev-test/provenance").status_code == 405
     finally:
         app.dependency_overrides.clear()

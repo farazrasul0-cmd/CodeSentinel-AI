@@ -1,22 +1,32 @@
-"""Phase 09 atomic SQLite analytical warehouse ingestion, verification, and rebuild."""
+"""Phase 09 atomic SQLite analytical warehouse ingestion, verification, and safe rebuild."""
 
 from __future__ import annotations
 
 import csv
+import hashlib
+import io
 import json
 import math
+import os
 import sqlite3
+import subprocess
+import uuid
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from ml_engine.research.data.acquisition import verify_dataset
 from ml_engine.research.data.loaders import parse_arff
 from ml_engine.research.data.provenance import ResearchPaths, compute_sha256
 from ml_engine.research.data.registry import get_dataset_spec
-from ml_engine.research.data.validation import validate_dataset_rows
+from ml_engine.research.data.validation import (
+    normalize_target_label,
+    validate_arff_schema,
+)
 from ml_engine.research.effort import evaluate_prefix_budget, rank_policy_rows
 from ml_engine.research.models import MODEL_SPECS
 from ml_engine.research.warehouse_schema import WAREHOUSE_DDL, WAREHOUSE_SCHEMA_VERSION
@@ -60,10 +70,35 @@ ALLOWED_PHASE07_ARTIFACTS = frozenset(
     }
 )
 
+EXPECTED_STAGE_SCHEMAS = {
+    "phase05": "research-experiment-v1.0",
+    "phase06": "research-rules-run-v1.0",
+    "phase07": "research-effort-shap-v1.0",
+}
+
+CORE_WAREHOUSE_TABLES = frozenset(
+    {
+        "schema_metadata",
+        "dim_collections",
+        "dim_component_runs",
+        "dim_datasets",
+        "dim_dev_observations",
+        "fact_oof_predictions",
+        "fact_model_fold_metrics",
+        "fact_effort_curves",
+    }
+)
+
 
 def default_warehouse_db_path(paths: ResearchPaths | None = None) -> Path:
     resolved = paths or ResearchPaths.default()
     return resolved.root / "warehouse" / "research_warehouse.sqlite3"
+
+
+def default_safe_rebuild_db_path(paths: ResearchPaths | None = None) -> Path:
+    resolved = paths or ResearchPaths.default()
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    return resolved.root / "warehouse" / f"research_warehouse.rebuild.{stamp}.{uuid.uuid4().hex[:6]}.sqlite3"
 
 
 def _safe_float(val: Any) -> float | None:
@@ -152,6 +187,149 @@ def _expected_phase08_artifacts(datasets: list[str]) -> frozenset[str]:
     return frozenset(keys)
 
 
+def _git_lf_sha256(repo_root: Path, file_path: Path) -> str | None:
+    """Compute the SHA-256 of Git's LF-normalized blob if tracked in a Git checkout."""
+    try:
+        rel = file_path.resolve().relative_to(repo_root.resolve()).as_posix()
+        blob = subprocess.check_output(
+            ["git", "show", f"HEAD:{rel}"],
+            cwd=repo_root,
+            stderr=subprocess.DEVNULL,
+        )
+        return compute_sha256(blob)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def _verify_existing_warehouse_identity(db_path: Path) -> None:
+    """Ensure an existing SQLite target is a compatible Phase 09 warehouse before writing."""
+    try:
+        conn = sqlite3.connect(f"file:{db_path.resolve().as_posix()}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise ValueError(f"Target file '{db_path}' is not a valid SQLite warehouse: {exc}") from exc
+    try:
+        tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table'"
+            ).fetchall()
+        }
+        if not CORE_WAREHOUSE_TABLES.issubset(tables):
+            missing = sorted(CORE_WAREHOUSE_TABLES - tables)
+            raise ValueError(
+                f"Refusing to modify non-warehouse SQLite database '{db_path}' (missing tables: {missing})"
+            )
+        rows = conn.execute("SELECT schema_version FROM schema_metadata").fetchall()
+        if len(rows) != 1 or rows[0][0] != WAREHOUSE_SCHEMA_VERSION:
+            raise ValueError(
+                f"Incompatible warehouse schema_metadata in '{db_path}': {rows}"
+            )
+    except sqlite3.Error as exc:
+        raise ValueError(f"Refusing to modify incompatible SQLite file '{db_path}': {exc}") from exc
+    finally:
+        conn.close()
+
+
+def _compute_logical_content_digest_from_tuples(
+    dev_obs: list[tuple[Any, ...]],
+    oof_recs: list[tuple[Any, ...]],
+    fold_metrics: list[tuple[Any, ...]],
+    effort_curves: list[tuple[Any, ...]],
+    cluster_mem: list[tuple[Any, ...]],
+) -> str:
+    """Compute a deterministic SHA-256 over key stored row tuples."""
+    h = hashlib.sha256()
+    for section, rows in (
+        ("dev_obs", sorted(dev_obs, key=lambda r: (r[1], r[2]))),
+        ("oof", sorted(oof_recs, key=lambda r: (r[2], r[3], r[4], r[5]))),
+        ("fold_metrics", sorted(fold_metrics, key=lambda r: (r[2], r[3], r[4], r[5]))),
+        ("effort_curves", sorted(effort_curves, key=lambda r: (r[2], r[3], r[4]))),
+        ("cluster_mem", sorted(cluster_mem, key=lambda r: (r[2], r[3]))),
+    ):
+        h.update(section.encode("utf-8"))
+        for r in rows:
+            h.update(json.dumps(r, separators=(",", ":")).encode("utf-8"))
+    return h.hexdigest()
+
+
+def _compute_logical_content_digest_from_sql(
+    conn: sqlite3.Connection,
+    collection_id: str,
+) -> tuple[dict[str, int], str]:
+    """Recompute actual row counts and logical content SHA-256 from SQLite."""
+    counts = {
+        "dev_observations": conn.execute(
+            "SELECT COUNT(*) FROM dim_dev_observations WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "oof_predictions": conn.execute(
+            "SELECT COUNT(*) FROM fact_oof_predictions WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "model_fold_metrics": conn.execute(
+            "SELECT COUNT(*) FROM fact_model_fold_metrics WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "itemset_parity": conn.execute(
+            "SELECT COUNT(*) FROM fact_itemset_parity WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "effort_fold_results": conn.execute(
+            "SELECT COUNT(*) FROM fact_effort_fold_results WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "effort_summaries": conn.execute(
+            "SELECT COUNT(*) FROM fact_effort_summaries WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "effort_curves": conn.execute(
+            "SELECT COUNT(*) FROM fact_effort_curves WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "random_fold_curve_details": conn.execute(
+            "SELECT COUNT(*) FROM fact_random_fold_curve_details WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+        "cluster_memberships": conn.execute(
+            "SELECT COUNT(*) FROM fact_cluster_memberships WHERE collection_id = ?", (collection_id,)
+        ).fetchone()[0],
+    }
+
+    h = hashlib.sha256()
+    queries = (
+        (
+            "dev_obs",
+            (
+                "SELECT collection_id, dataset_id, row_id, group_id, partition_name, group_cv_fold, conventional_cv_fold, target, loc "
+                "FROM dim_dev_observations WHERE collection_id = ? ORDER BY dataset_id, row_id"
+            ),
+        ),
+        (
+            "oof",
+            (
+                "SELECT collection_id, run_id, dataset_id, protocol_id, model_id, row_id, fold, group_id, true_target, pred_target, positive_score, score_type, train_group_overlap "
+                "FROM fact_oof_predictions WHERE collection_id = ? ORDER BY dataset_id, protocol_id, model_id, row_id"
+            ),
+        ),
+        (
+            "fold_metrics",
+            "SELECT * FROM fact_model_fold_metrics WHERE collection_id = ? ORDER BY dataset_id, protocol_id, model_id, fold",
+        ),
+        (
+            "effort_curves",
+            "SELECT * FROM fact_effort_curves WHERE collection_id = ? ORDER BY dataset_id, policy, loc_fraction",
+        ),
+        (
+            "cluster_mem",
+            "SELECT * FROM fact_cluster_memberships WHERE collection_id = ? ORDER BY dataset_id, row_id",
+        ),
+    )
+    for section, sql in queries:
+        h.update(section.encode("utf-8"))
+        for row in conn.execute(sql, (collection_id,)):
+            h.update(json.dumps(list(row), separators=(",", ":")).encode("utf-8"))
+    return counts, h.hexdigest()
+
+
+def _cleanup_sqlite_temp_files(tmp_db: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        p = Path(str(tmp_db) + suffix)
+        if p.exists():
+            p.unlink()
+
+
 def ingest_collection(
     collection_id: str,
     phase05_run_id: str,
@@ -162,13 +340,13 @@ def ingest_collection(
     db_path: Path | None = None,
     verify_upstream_md5: bool = True,
     description: str = "CodeSentinel AI development analytical collection",
+    _inject_mid_tx_error: bool = False,
 ) -> dict[str, Any]:
     """Validate and atomically ingest a compatible Phase 05-08 development collection."""
     resolved = paths or ResearchPaths.default()
     target_db = db_path or default_warehouse_db_path(resolved)
-    target_db.parent.mkdir(parents=True, exist_ok=True)
 
-    # 1. Load and validate all component manifests before opening write transaction
+    # 1. Load and validate all component manifests before opening any database write
     p05_dir = resolved.runs_dir / phase05_run_id
     p06_dir = resolved.runs_dir / phase06_run_id
     p07_dir = resolved.runs_dir / phase07_run_id
@@ -185,6 +363,11 @@ def ingest_collection(
         ("phase06", m06, phase06_run_id),
         ("phase07", m07, phase07_run_id),
     ):
+        if man.get("schema_version") != EXPECTED_STAGE_SCHEMAS[stage_lbl]:
+            raise ValueError(
+                f"{stage_lbl} unsupported schema_version '{man.get('schema_version')}' "
+                f"(expected '{EXPECTED_STAGE_SCHEMAS[stage_lbl]}')"
+            )
         if man.get("status") != "completed":
             raise ValueError(f"{stage_lbl} run '{exp_run}' status is not 'completed'")
         if man.get("run_id") != exp_run:
@@ -207,7 +390,6 @@ def ingest_collection(
     v06 = _verify_manifest_artifacts(p06_dir, m06["artifacts"], ALLOWED_PHASE06_ARTIFACTS, "phase06")
     v07 = _verify_manifest_artifacts(p07_dir, m07["artifacts"], ALLOWED_PHASE07_ARTIFACTS, "phase07")
 
-    # Verify SHAP reuse checksums if reused
     reused_shap = m07.get("reused_shap_from_run_id")
     if reused_shap:
         src_shap_dir = resolved.runs_dir / str(reused_shap)
@@ -223,8 +405,11 @@ def ingest_collection(
         p08_dir = resolved.runs_dir / phase08_run_id
         m08_raw = (p08_dir / "run_manifest.json").read_bytes()
         m08 = json.loads(m08_raw.decode("utf-8"))
-        if m08.get("phase") != "08" or m08.get("status") != "completed":
-            raise ValueError("phase08 manifest must have phase='08' and status='completed'")
+        # Explicit legacy adapter for Phase 08 (uses 'phase': '08' + 'config_sha256', no 'schema_version')
+        if "schema_version" in m08:
+            raise ValueError(f"Unsupported phase08 schema_version: {m08.get('schema_version')}")
+        if m08.get("phase") != "08" or m08.get("status") != "completed" or not m08.get("config_sha256"):
+            raise ValueError("phase08 manifest must have phase='08', status='completed', and config_sha256")
         if m08.get("run_id") != phase08_run_id:
             raise ValueError(f"phase08 run_id mismatch: {m08.get('run_id')} != {phase08_run_id}")
         if sorted(m08.get("datasets", {}).keys()) != datasets:
@@ -233,7 +418,6 @@ def ingest_collection(
             p08_dir, m08["artifact_checksums"], _expected_phase08_artifacts(datasets), "phase08"
         )
 
-    # Collection identity digest (order-independent across verified run manifests)
     collection_identity = {
         "collection_id": collection_id,
         "phase05": {"run_id": phase05_run_id, "sha256": compute_sha256(m05_raw)},
@@ -249,74 +433,158 @@ def ingest_collection(
         json.dumps(collection_identity, sort_keys=True).encode("utf-8")
     )
 
-    # 2. Load dataset provenance & development-only observations (never loading holdout features/labels!)
+    # 2. Load and verify partition bytes & development-only ARFF projection (never converting holdout features/labels!)
     ds_records: list[tuple[Any, ...]] = []
     dev_obs_records: list[tuple[Any, ...]] = []
     dev_ids_by_ds: dict[str, set[str]] = {}
     holdout_ids_by_ds: dict[str, set[str]] = {}
-    dev_rows_for_effort: dict[str, list[dict[str, Any]]] = {}
+    dev_target_by_ds: dict[str, dict[str, int]] = {}
+    dev_group_by_ds: dict[str, dict[str, str]] = {}
     gcv_by_ds: dict[str, dict[str, int]] = {}
+    ccv_by_ds: dict[str, dict[str, int]] = {}
+    dev_rows_for_effort: dict[str, list[dict[str, Any]]] = {}
 
     for ds_id in datasets:
         spec = get_dataset_spec(ds_id)
         ver = verify_dataset(ds_id, paths=resolved, verify_upstream_md5=verify_upstream_md5)
-        arff = parse_arff(ver.raw_file_path.read_bytes(), source_name=str(ver.raw_file_path))
-        val = validate_dataset_rows(arff, spec)
-        val_by_id = {r.row_id: r for r in val.valid_rows}
-        loc_idx = list(val.feature_names).index("loc")
 
         part_manifest_path = resolved.manifests_dir / f"{ds_id}.partition.manifest.json"
         pm_bytes = part_manifest_path.read_bytes()
         pm = json.loads(pm_bytes.decode("utf-8"))
         part_dir = resolved.interim_dataset_dir(ds_id) / "partitions"
 
-        audit_path = resolved.interim_dataset_dir(ds_id) / "audit_report.json"
-        audit = json.loads(audit_path.read_text(encoding="utf-8")) if audit_path.exists() else {}
+        # Verify actual partition CSV hashes against partition manifest before parsing verified bytes
+        part_bytes: dict[str, bytes] = {}
+        for art_key, fname in (
+            ("primary_split_csv", "primary_split.csv"),
+            ("dev_group_cv_folds_csv", "dev_group_cv_folds.csv"),
+            ("dev_conventional_cv_folds_csv", "dev_conventional_cv_folds.csv"),
+        ):
+            raw_csv = (part_dir / fname).read_bytes()
+            expected_art = pm.get("artifacts", {}).get(art_key)
+            if not expected_art:
+                raise ValueError(f"{ds_id} partition manifest missing '{art_key}' artifact digest")
+            actual_art_sha = compute_sha256(raw_csv)
+            if actual_art_sha != expected_art.get("sha256"):
+                raise ValueError(
+                    f"{ds_id} partition artifact '{fname}' checksum mismatch: "
+                    f"{actual_art_sha} != {expected_art.get('sha256')}"
+                )
+            part_bytes[art_key] = raw_csv
 
-        primary_rows = list(csv.DictReader((part_dir / "primary_split.csv").open(encoding="utf-8")))
-        gcv_rows = list(csv.DictReader((part_dir / "dev_group_cv_folds.csv").open(encoding="utf-8")))
-        ccv_rows = list(csv.DictReader((part_dir / "dev_conventional_cv_folds.csv").open(encoding="utf-8")))
+        primary_rows = list(csv.DictReader(io.StringIO(part_bytes["primary_split_csv"].decode("utf-8"))))
+        gcv_rows = list(csv.DictReader(io.StringIO(part_bytes["dev_group_cv_folds_csv"].decode("utf-8"))))
+        ccv_rows = list(csv.DictReader(io.StringIO(part_bytes["dev_conventional_cv_folds_csv"].decode("utf-8"))))
+
+        if len({r["row_id"] for r in primary_rows}) != len(primary_rows):
+            raise ValueError(f"{ds_id}: duplicate row_id in primary_split.csv")
+        if len({r["row_id"] for r in gcv_rows}) != len(gcv_rows):
+            raise ValueError(f"{ds_id}: duplicate row_id in dev_group_cv_folds.csv")
+        if len({r["row_id"] for r in ccv_rows}) != len(ccv_rows):
+            raise ValueError(f"{ds_id}: duplicate row_id in dev_conventional_cv_folds.csv")
 
         gcv_map = {r["row_id"]: int(r["fold"]) for r in gcv_rows}
         ccv_map = {r["row_id"]: int(r["fold"]) for r in ccv_rows}
         gcv_by_ds[ds_id] = gcv_map
+        ccv_by_ds[ds_id] = ccv_map
 
         dev_ids = {r["row_id"] for r in primary_rows if r["partition"] == "development"}
         holdout_ids = {r["row_id"] for r in primary_rows if r["partition"] == "final_holdout_LOCKED"}
+        if len(dev_ids) + len(holdout_ids) != len(primary_rows):
+            raise ValueError(f"{ds_id}: unexpected partition label in primary_split.csv")
         if not dev_ids.isdisjoint(holdout_ids):
             raise ValueError(f"{ds_id}: development and holdout row_ids overlap")
         if set(gcv_map.keys()) != dev_ids or set(ccv_map.keys()) != dev_ids:
             raise ValueError(f"{ds_id}: CV fold assignments do not match development row_ids")
 
+        dev_group_map = {r["row_id"]: r["group_id"] for r in primary_rows if r["partition"] == "development"}
+        for r in gcv_rows:
+            if r["group_id"] != dev_group_map[r["row_id"]]:
+                raise ValueError(f"{ds_id}: group_id mismatch in dev_group_cv_folds for {r['row_id']}")
+        for r in ccv_rows:
+            if r["group_id"] != dev_group_map[r["row_id"]]:
+                raise ValueError(f"{ds_id}: group_id mismatch in dev_conventional_cv_folds for {r['row_id']}")
+
+        # Verify group separation across group_cv folds
+        groups_by_fold: dict[int, set[str]] = defaultdict(set)
+        for rid, fold_i in gcv_map.items():
+            groups_by_fold[fold_i].add(dev_group_map[rid])
+        seen_groups: set[str] = set()
+        for fold_i in sorted(groups_by_fold):
+            overlap = seen_groups & groups_by_fold[fold_i]
+            if overlap:
+                raise ValueError(f"{ds_id}: group_cv leakage detected for groups {sorted(overlap)[:3]}")
+            seen_groups |= groups_by_fold[fold_i]
+
+        # Parse ARFF schema and project ONLY development rows before converting targets or loc
+        arff = parse_arff(ver.raw_file_path.read_bytes(), source_name=str(ver.raw_file_path))
+        validate_arff_schema(arff, spec)
+        attr_names = arff.attribute_names
+        target_idx = attr_names.index(spec.expected_target_column)
+        loc_idx = attr_names.index("loc")
+
+        dev_target_map: dict[str, int] = {}
+        dev_loc_map: dict[str, float] = {}
+        for idx, raw_row in enumerate(arff.rows, start=1):
+            rid = f"{spec.dataset_id}:v{spec.dataset_version}:row:{idx:06d}"
+            if rid not in dev_ids:
+                continue  # Never convert or expose locked holdout features/labels
+            t_val = normalize_target_label(raw_row[target_idx])
+            if t_val is None:
+                raise ValueError(f"{ds_id}: missing target on development row {rid}")
+            dev_target_map[rid] = int(t_val)
+            dev_loc_map[rid] = float(raw_row[loc_idx])
+
+        if set(dev_target_map.keys()) != dev_ids:
+            raise ValueError(f"{ds_id}: missing development rows in ARFF source")
+
         dev_ids_by_ds[ds_id] = dev_ids
         holdout_ids_by_ds[ds_id] = holdout_ids
+        dev_target_by_ds[ds_id] = dev_target_map
+        dev_group_by_ds[ds_id] = dev_group_map
 
-        dev_pos = 0
-        dev_groups: set[str] = set()
+        dev_pos = sum(dev_target_map.values())
+        dev_groups = set(dev_group_map.values())
         effort_list: list[dict[str, Any]] = []
         for pr in primary_rows:
-            rid = pr["row_id"]
             if pr["partition"] != "development":
-                continue  # Strictly exclude final_holdout_LOCKED
-            vrow = val_by_id[rid]
-            loc_val = float(vrow.features[loc_idx] or 0.0)
-            dev_pos += int(vrow.target)
-            dev_groups.add(pr["group_id"])
+                continue
+            rid = pr["row_id"]
             dev_obs_records.append(
                 (
                     collection_id,
                     ds_id,
                     rid,
-                    pr["group_id"],
+                    dev_group_map[rid],
                     "development",
                     gcv_map[rid],
                     ccv_map[rid],
-                    int(vrow.target),
-                    loc_val,
+                    dev_target_map[rid],
+                    dev_loc_map[rid],
                 )
             )
-            effort_list.append({"row_id": rid, "target": int(vrow.target), "loc": loc_val})
+            effort_list.append(
+                {"row_id": rid, "target": dev_target_map[rid], "loc": dev_loc_map[rid]}
+            )
         dev_rows_for_effort[ds_id] = effort_list
+
+        audit_path = resolved.interim_dataset_dir(ds_id) / "audit_report.json"
+        if audit_path.exists():
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            dup = audit["duplicate_and_conflict_analysis"]
+            audit_missing: int | None = int(audit["schema_and_quality"]["total_missing_feature_cells"])
+            audit_rep_rows: int | None = int(
+                dup["identical_predictor_identical_label_rows"] + dup["conflicting_label_rows"]
+            )
+            audit_confl_groups: int | None = int(dup["conflicting_label_groups"])
+            audit_reason: str | None = None
+            valid_row_count = int(audit["observation_accounting"]["valid_labeled_observations"])
+        else:
+            audit_missing = None
+            audit_rep_rows = None
+            audit_confl_groups = None
+            audit_reason = "audit_report_not_present"
+            valid_row_count = len(primary_rows)
 
         ds_records.append(
             (
@@ -327,33 +595,153 @@ def ingest_collection(
                 spec.dataset_version,
                 pm["dataset_sha256"],
                 len(arff.rows),
-                len(val.valid_rows),
+                valid_row_count,
                 len(dev_ids),
                 dev_pos,
                 len(dev_groups),
                 len(holdout_ids),
-                None,
+                _git_lf_sha256(resolved.root.parent, part_manifest_path),
                 compute_sha256(pm_bytes),
                 pm["protocol_sha256"],
-                int(audit.get("schema_and_quality", {}).get("total_missing_feature_cells", 0)),
-                int(audit.get("duplicate_and_conflict_analysis", {}).get("rows_in_repeated_groups", 0)),
-                int(audit.get("duplicate_and_conflict_analysis", {}).get("conflicting_label_groups", 0)),
+                audit_missing,
+                audit_rep_rows,
+                audit_confl_groups,
+                audit_reason,
             )
         )
 
-    # 3. Pre-publication independent verification of Phase 07 101-budget curves
-    oof_df = pd.read_csv(v05["oof_predictions.csv"][0], float_precision="round_trip")
-    curve_df = pd.read_csv(v07["recall_vs_loc_curve.csv"][0], float_precision="round_trip")
-    rand_df = pd.read_csv(v07["random_fold_curve_details.csv"][0], float_precision="round_trip")
+    # 3. Parse all verified CSV/JSON bytes in memory (never re-reading mutable files!) and validate semantics
+    oof_df = pd.read_csv(io.BytesIO(v05["oof_predictions.csv"][2]), float_precision="round_trip")
+    fm_df = pd.read_csv(io.BytesIO(v05["fold_metrics.csv"][2]), float_precision="round_trip")
+    ms_df = pd.read_csv(io.BytesIO(v05["model_summary.csv"][2]), float_precision="round_trip")
+    pc_df = pd.read_csv(io.BytesIO(v05["protocol_comparison.csv"][2]), float_precision="round_trip")
+    ls_df = pd.read_csv(io.BytesIO(v05["leakage_subgroups.csv"][2]), float_precision="round_trip")
+    curves_json = json.loads(v05["curves.json"][2].decode("utf-8"))
+
+    model_score_types = {ms.model_id: ms.score_type for ms in MODEL_SPECS}
+    oof_records: list[tuple[Any, ...]] = []
+    oof_confusion: dict[tuple[str, str, str, int], list[int]] = defaultdict(lambda: [0, 0, 0, 0])
+    oof_counts_by_combo: dict[tuple[str, str, str], int] = defaultdict(int)
+
+    for _, r in oof_df.iterrows():
+        ds_id = str(r["dataset_id"])
+        proto_id = str(r["protocol_id"])
+        model_id = str(r["model_id"])
+        rid = str(r["row_id"])
+        fold_val = int(r["fold"])
+        grp_val = str(r["group_id"])
+        true_t = int(r["true_target"])
+        pred_t = int(r["pred_target"])
+        score_t = str(r["score_type"])
+        overlap_i = _as_bool_int(r["train_group_overlap"])
+
+        if rid in holdout_ids_by_ds[ds_id] or rid not in dev_ids_by_ds[ds_id]:
+            raise ValueError(f"OOF row_id '{rid}' violates development-only contract")
+        exp_fold = gcv_by_ds[ds_id][rid] if proto_id == "group_cv" else ccv_by_ds[ds_id][rid]
+        if fold_val != exp_fold:
+            raise ValueError(f"OOF fold mismatch for {ds_id}/{proto_id}/{rid}: {fold_val} != {exp_fold}")
+        if grp_val != dev_group_by_ds[ds_id][rid]:
+            raise ValueError(f"OOF group_id mismatch for {ds_id}/{rid}: {grp_val}")
+        if true_t != dev_target_by_ds[ds_id][rid]:
+            raise ValueError(f"OOF true_target mismatch for {ds_id}/{rid}: {true_t}")
+        if model_id in model_score_types and score_t != model_score_types[model_id]:
+            raise ValueError(f"OOF score_type mismatch for {model_id}: {score_t}")
+        if proto_id == "group_cv" and overlap_i != 0:
+            raise ValueError(f"OOF train_group_overlap=1 under group_cv for {ds_id}/{rid}")
+
+        if true_t == 1 and pred_t == 1:
+            oof_confusion[(ds_id, proto_id, model_id, fold_val)][0] += 1  # tp
+        elif true_t == 0 and pred_t == 1:
+            oof_confusion[(ds_id, proto_id, model_id, fold_val)][1] += 1  # fp
+        elif true_t == 0 and pred_t == 0:
+            oof_confusion[(ds_id, proto_id, model_id, fold_val)][2] += 1  # tn
+        else:
+            oof_confusion[(ds_id, proto_id, model_id, fold_val)][3] += 1  # fn
+        oof_counts_by_combo[(ds_id, proto_id, model_id)] += 1
+
+        oof_records.append(
+            (
+                collection_id,
+                phase05_run_id,
+                ds_id,
+                proto_id,
+                model_id,
+                rid,
+                fold_val,
+                grp_val,
+                true_t,
+                pred_t,
+                _req_float(r["positive_score"], "positive_score"),
+                score_t,
+                overlap_i,
+            )
+        )
+
+    for _, sr in ms_df.iterrows():
+        key = (str(sr["dataset_id"]), str(sr["protocol_id"]), str(sr["model_id"]))
+        exp_n = len(dev_ids_by_ds[key[0]])
+        if oof_counts_by_combo[key] != exp_n:
+            raise ValueError(
+                f"Incomplete OOF coverage for {key}: {oof_counts_by_combo[key]} != {exp_n}"
+            )
+
+    fold_metric_records: list[tuple[Any, ...]] = []
+    for _, r in fm_df.iterrows():
+        ckey = (str(r["dataset_id"]), str(r["protocol_id"]), str(r["model_id"]), int(r["fold"]))
+        tp, fp, tn, fn = int(r["tp"]), int(r["fp"]), int(r["tn"]), int(r["fn"])
+        if [tp, fp, tn, fn] != oof_confusion[ckey]:
+            raise ValueError(f"Fold confusion mismatch for {ckey}: {[tp, fp, tn, fn]} != {oof_confusion[ckey]}")
+        fold_metric_records.append(
+            (
+                collection_id,
+                phase05_run_id,
+                ckey[0],
+                ckey[1],
+                ckey[2],
+                ckey[3],
+                int(r["train_obs"]),
+                int(r["val_obs"]),
+                int(r["train_groups"]),
+                int(r["val_groups"]),
+                int(r["shared_groups"]),
+                int(r["train_positives"]),
+                int(r["val_positives"]),
+                int(r["feature_count_after_prep"]),
+                _req_float(r["fit_time_s"], "fit_time_s"),
+                _req_float(r["pred_time_s"], "pred_time_s"),
+                int(r["n_samples"]),
+                int(r["positive_count"]),
+                int(r["negative_count"]),
+                _req_float(r["positive_prevalence"], "positive_prevalence"),
+                tp,
+                fp,
+                tn,
+                fn,
+                _req_float(r["average_precision"], "average_precision"),
+                _safe_float(r["roc_auc"]),
+                _req_float(r["accuracy"], "accuracy"),
+                _req_float(r["balanced_accuracy"], "balanced_accuracy"),
+                _req_float(r["precision"], "precision"),
+                _req_float(r["recall"], "recall"),
+                _req_float(r["f1"], "f1"),
+                _req_float(r["mcc"], "mcc"),
+            )
+        )
+
+    # Pre-publication verification of ALL 101 effort budgets (deterministic AND random!)
+    curve_df = pd.read_csv(io.BytesIO(v07["recall_vs_loc_curve.csv"][2]), float_precision="round_trip")
+    rand_df = pd.read_csv(io.BytesIO(v07["random_fold_curve_details.csv"][2]), float_precision="round_trip")
+    es_df = pd.read_csv(io.BytesIO(v07["effort_summary.csv"][2]), float_precision="round_trip")
     oof_rf = oof_df[(oof_df["protocol_id"] == "group_cv") & (oof_df["model_id"] == "M5_RandomForest")]
 
     for ds_id in datasets:
         ds_oof = oof_rf[oof_rf["dataset_id"] == ds_id]
         score_map = dict(zip(ds_oof["row_id"], ds_oof["positive_score"], strict=True))
         gcv = gcv_by_ds[ds_id]
+        fold_ids = sorted(set(gcv.values()))
         for pol in ("rf_score_per_loc", "rf_raw_score", "smallest_first", "largest_first"):
             fold_curves: list[list[float]] = []
-            for f_idx in sorted(set(gcv.values())):
+            for f_idx in fold_ids:
                 f_rows = [
                     {**r, "rf_score": float(score_map[r["row_id"]])}
                     for r in dev_rows_for_effort[ds_id]
@@ -369,132 +757,283 @@ def ingest_collection(
                     ]
                 )
             sub_c = curve_df[(curve_df["dataset_id"] == ds_id) & (curve_df["policy"] == pol)].sort_values("loc_fraction")
+            if len(sub_c) != 101:
+                raise ValueError(f"Expected 101 curve rows for {ds_id}/{pol}, got {len(sub_c)}")
             for g in range(101):
-                exp_mean = sum(fc[g] for fc in fold_curves) / len(fold_curves)
-                act_mean = float(sub_c.iloc[g]["mean_recall"])
-                if abs(exp_mean - act_mean) > 1e-5:
+                vals = np.asarray([fc[g] for fc in fold_curves], dtype=np.float64)
+                exp_mean = float(np.mean(vals))
+                exp_std = float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0
+                act_mean = _req_float(sub_c.iloc[g]["mean_recall"], "mean_recall")
+                act_std = _req_float(sub_c.iloc[g]["std_recall"], "std_recall")
+                if abs(exp_mean - act_mean) > 1e-5 or abs(exp_std - act_std) > 1e-5:
                     raise ValueError(
-                        f"Pre-pub effort check failed for {ds_id}/{pol}@{g}%: {exp_mean} vs {act_mean}"
+                        f"Pre-pub effort check failed for {ds_id}/{pol}@{g}%: "
+                        f"mean {exp_mean} vs {act_mean}, std {exp_std} vs {act_std}"
                     )
-        # Check random sums
-        ds_rand = rand_df[rand_df["dataset_id"] == ds_id]
-        for _, r in ds_rand.iterrows():
-            denom = int(r["n_permutations"]) * int(r["eligible_defective_modules"])
-            if denom > 0:
-                recomp = int(r["perm_found_sum"]) / denom
-                if abs(recomp - float(r["fold_mean_recall"])) > 1e-9:
-                    raise ValueError(f"Random curve sum mismatch in {ds_id} fold {r['fold']}")
 
-    # 4. Open SQLite and execute atomic ingestion
+        # Verify random_baseline curve means and SDs at all 101 budgets from exact permutation sums!
+        ds_rand = rand_df[rand_df["dataset_id"] == ds_id]
+        if len(ds_rand) != len(fold_ids) * 101:
+            raise ValueError(f"Expected {len(fold_ids)*101} random detail rows for {ds_id}, got {len(ds_rand)}")
+        rand_by_frac: dict[int, list[float]] = defaultdict(list)
+        for _, rr in ds_rand.iterrows():
+            denom = int(rr["n_permutations"]) * int(rr["eligible_defective_modules"])
+            if denom <= 0:
+                raise ValueError(f"Invalid random denominator in {ds_id} fold {rr['fold']}")
+            recomp = int(rr["perm_found_sum"]) / denom
+            if abs(recomp - float(rr["fold_mean_recall"])) > 1e-9:
+                raise ValueError(f"Random curve sum mismatch in {ds_id} fold {rr['fold']}")
+            rand_by_frac[round(float(rr["loc_fraction"]) * 100)].append(recomp)
+        sub_rc = curve_df[(curve_df["dataset_id"] == ds_id) & (curve_df["policy"] == "random_baseline")].sort_values("loc_fraction")
+        if len(sub_rc) != 101:
+            raise ValueError(f"Expected 101 random curve rows for {ds_id}, got {len(sub_rc)}")
+        for g in range(101):
+            vals = np.asarray(rand_by_frac[g], dtype=np.float64)
+            exp_mean = float(np.mean(vals))
+            exp_std = float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0
+            act_mean = _req_float(sub_rc.iloc[g]["mean_recall"], "mean_recall")
+            act_std = _req_float(sub_rc.iloc[g]["std_recall"], "std_recall")
+            if abs(exp_mean - act_mean) > 1e-5 or abs(exp_std - act_std) > 1e-5:
+                raise ValueError(
+                    f"Pre-pub random curve check failed for {ds_id}@{g}%: "
+                    f"mean {exp_mean} vs {act_mean}, std {exp_std} vs {act_std}"
+                )
+
+    effort_curve_records = [
+        (
+            collection_id,
+            phase07_run_id,
+            str(r["dataset_id"]),
+            str(r["policy"]),
+            _req_float(r["loc_fraction"], "loc_fraction"),
+            _safe_float(r["mean_recall"]),
+            _safe_float(r["std_recall"]),
+            _safe_str(r["null_reason"]),
+        )
+        for _, r in curve_df.iterrows()
+    ]
+
+    # Parse remaining tables from verified bytes
+    rb_df = pd.read_csv(io.BytesIO(v06["bin_definitions.csv"][2]), float_precision="round_trip")
+    ip_df = pd.read_csv(io.BytesIO(v06["itemset_parity.csv"][2]), float_precision="round_trip")
+    rt_df = pd.read_csv(io.BytesIO(v06["runtime_summary.csv"][2]), float_precision="round_trip")
+    re_df = pd.read_csv(io.BytesIO(v06["rules_fold_evaluation.csv"][2]), float_precision="round_trip")
+    rs_df = pd.read_csv(io.BytesIO(v06["rule_stability.csv"][2]), float_precision="round_trip")
+    sl_json = json.loads(v06["shortlist.json"][2].decode("utf-8"))
+
+    ef_df = pd.read_csv(io.BytesIO(v07["effort_fold_results.csv"][2]), float_precision="round_trip")
+    sf_df = pd.read_csv(io.BytesIO(v07["shap_fold_importance.csv"][2]), float_precision="round_trip")
+    sg_df = pd.read_csv(io.BytesIO(v07["shap_global_importance.csv"][2]), float_precision="round_trip")
+    sh_ex_json = json.loads(v07["shap_local_examples.json"][2].decode("utf-8"))
+
+    cluster_mem_records: list[tuple[Any, ...]] = []
+    cluster_pca_records: list[tuple[Any, ...]] = []
+    kpf_records: list[tuple[Any, ...]] = []
+    kbk_records: list[tuple[Any, ...]] = []
+    dbg_records: list[tuple[Any, ...]] = []
+    prof_records: list[tuple[Any, ...]] = []
+    if m08 is not None and phase08_run_id is not None:
+        kpf_df = pd.read_csv(io.BytesIO(v08["tables/kmeans_per_fit.csv"][2]), float_precision="round_trip")
+        kbk_df = pd.read_csv(io.BytesIO(v08["tables/kmeans_by_k.csv"][2]), float_precision="round_trip")
+        dbg_df = pd.read_csv(io.BytesIO(v08["tables/dbscan_grid.csv"][2]), float_precision="round_trip")
+        for _, r in kpf_df.iterrows():
+            kpf_records.append(
+                (
+                    collection_id, phase08_run_id, str(r["dataset_id"]), int(r["k"]), int(r["seed"]),
+                    _req_float(r["inertia"], "inertia"), int(r["n_unique_clusters"]), _as_bool_int(r["collapsed"]),
+                    int(r["smallest_cluster_count"]), _req_float(r["smallest_cluster_fraction"], "smallest_cluster_fraction"),
+                    str(r["cluster_sizes_json"]), _safe_float(r["silhouette"]), _safe_str(r["silhouette_null_reason"]),
+                    _req_float(r["mean_ari_with_other_seeds"], "mean_ari_with_other_seeds"),
+                )
+            )
+        for _, r in kbk_df.iterrows():
+            kbk_records.append(
+                (
+                    collection_id, phase08_run_id, str(r["dataset_id"]), int(r["k"]),
+                    _as_bool_int(r["all_seeds_valid"]), int(r["valid_silhouette_count"]), int(r["collapsed_seed_count"]),
+                    _safe_float(r["mean_silhouette"]), _req_float(r["std_silhouette"], "std_silhouette"),
+                    _req_float(r["mean_pairwise_ari"], "mean_pairwise_ari"), _req_float(r["min_pairwise_ari"], "min_pairwise_ari"),
+                    _req_float(r["max_pairwise_ari"], "max_pairwise_ari"), _req_float(r["mean_inertia"], "mean_inertia"),
+                    _req_float(r["min_smallest_cluster_fraction"], "min_smallest_cluster_fraction"),
+                )
+            )
+        for _, r in dbg_df.iterrows():
+            dbg_records.append(
+                (
+                    collection_id, phase08_run_id, str(r["dataset_id"]), int(r["min_samples"]), int(r["eps_percentile"]),
+                    _req_float(r["eps"], "eps"), int(r["n_clusters_excl_noise"]), int(r["noise_count"]),
+                    _req_float(r["noise_fraction"], "noise_fraction"), int(r["non_noise_count"]),
+                    _req_float(r["non_noise_coverage"], "non_noise_coverage"), int(r["largest_cluster_count"]),
+                    int(r["smallest_cluster_count"]), str(r["cluster_sizes_json"]),
+                    _safe_float(r["non_noise_silhouette"]), _safe_str(r["silhouette_null_reason"]),
+                    _as_bool_int(r["meets_coverage_threshold"]),
+                )
+            )
+        for ds_id in datasets:
+            mem_df = pd.read_csv(io.BytesIO(v08[f"tables/{ds_id}_memberships.csv"][2]), float_precision="round_trip")
+            if len(mem_df) != len(dev_ids_by_ds[ds_id]):
+                raise ValueError(f"{ds_id}: cluster membership count mismatch")
+            for _, r in mem_df.iterrows():
+                rid = str(r["row_id"])
+                if rid in holdout_ids_by_ds[ds_id] or rid not in dev_ids_by_ds[ds_id]:
+                    raise ValueError(f"Cluster membership row_id '{rid}' violates development-only contract")
+                cluster_mem_records.append(
+                    (
+                        collection_id, phase08_run_id, str(r["dataset_id"]), rid,
+                        int(r["kmeans_k"]) if pd.notna(r["kmeans_k"]) else None,
+                        int(r["kmeans_seed"]) if pd.notna(r["kmeans_seed"]) else None,
+                        int(r["kmeans_cluster"]), _as_bool_int(r["dbscan_is_qualified_main"]), int(r["dbscan_cluster"]),
+                    )
+                )
+            pca_df = pd.read_csv(io.BytesIO(v08[f"tables/{ds_id}_pca_coords.csv"][2]), float_precision="round_trip")
+            for _, r in pca_df.iterrows():
+                rid = str(r["row_id"])
+                if rid in holdout_ids_by_ds[ds_id] or rid not in dev_ids_by_ds[ds_id]:
+                    raise ValueError(f"Cluster PCA row_id '{rid}' violates development-only contract")
+                cluster_pca_records.append(
+                    (
+                        collection_id, phase08_run_id, str(r["dataset_id"]), rid,
+                        _req_float(r["pc1"], "pc1"), _req_float(r["pc2"], "pc2"),
+                        int(r["kmeans_cluster"]), int(r["dbscan_cluster"]),
+                    )
+                )
+        for algo, rel in (
+            ("kmeans", "tables/kmeans_cluster_profiles.csv"),
+            ("dbscan", "tables/dbscan_cluster_profiles.csv"),
+        ):
+            pdf = pd.read_csv(io.BytesIO(v08[rel][2]), float_precision="round_trip")
+            med_cols = [c for c in pdf.columns if c.startswith("median_")]
+            for _, r in pdf.iterrows():
+                med_map = {c.removeprefix("median_"): float(r[c]) for c in med_cols}
+                prof_records.append(
+                    (
+                        collection_id, phase08_run_id, str(r["dataset_id"]), algo, str(r["method"]),
+                        int(r["cluster_id"]), _as_bool_int(r["is_noise"]), int(r["row_count"]),
+                        _req_float(r["fraction_of_dev"], "fraction_of_dev"), int(r["distinct_predictor_groups"]),
+                        str(r["largest_group_id"]), int(r["largest_group_rows"]),
+                        _req_float(r["largest_group_share"], "largest_group_share"), int(r["defective_count"]),
+                        int(r["non_defective_count"]), _req_float(r["defect_prevalence"], "defect_prevalence"),
+                        _req_float(r["project_baseline_prevalence"], "project_baseline_prevalence"),
+                        _req_float(r["prevalence_ratio_vs_baseline"], "prevalence_ratio_vs_baseline"),
+                        json.dumps(med_map, sort_keys=True),
+                    )
+                )
+
+    expected_counts = {
+        "dev_observations": len(dev_obs_records),
+        "oof_predictions": len(oof_records),
+        "model_fold_metrics": len(fold_metric_records),
+        "itemset_parity": len(ip_df),
+        "effort_fold_results": len(ef_df),
+        "effort_summaries": len(es_df),
+        "effort_curves": len(effort_curve_records),
+        "random_fold_curve_details": len(rand_df),
+        "cluster_memberships": len(cluster_mem_records),
+    }
+    logical_content_sha = _compute_logical_content_digest_from_tuples(
+        dev_obs_records, oof_records, fold_metric_records, effort_curve_records, cluster_mem_records
+    )
+
+    # 4. Verify target DB identity BEFORE opening write transaction
+    db_existed = target_db.exists()
+    if db_existed:
+        _verify_existing_warehouse_identity(target_db)
+    else:
+        target_db.parent.mkdir(parents=True, exist_ok=True)
+
     conn = sqlite3.connect(str(target_db), isolation_level=None)
     try:
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.executescript(WAREHOUSE_DDL)
-        conn.execute(
-            "INSERT OR IGNORE INTO schema_metadata (schema_version, created_at) VALUES (?, ?)",
-            (WAREHOUSE_SCHEMA_VERSION, datetime.now(UTC).isoformat()),
-        )
+        if not db_existed:
+            conn.executescript(WAREHOUSE_DDL)
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_metadata (schema_version, created_at) VALUES (?, ?)",
+                (WAREHOUSE_SCHEMA_VERSION, datetime.now(UTC).isoformat()),
+            )
 
         existing = conn.execute(
-            "SELECT manifest_sha256 FROM dim_collections WHERE collection_id = ?",
+            "SELECT manifest_sha256, logical_content_sha256 FROM dim_collections WHERE collection_id = ?",
             (collection_id,),
         ).fetchone()
         if existing is not None:
             if existing[0] == collection_manifest_sha:
+                # Recompute actual SQL counts and content hash before returning noop!
+                act_counts, act_sha = _compute_logical_content_digest_from_sql(conn, collection_id)
+                if act_counts != expected_counts or act_sha != existing[1]:
+                    raise ValueError(
+                        f"Existing collection '{collection_id}' is damaged/corrupted "
+                        f"(counts {act_counts} != {expected_counts} or digest mismatch). "
+                        f"Use 'warehouse rebuild' into a new target rather than repeating ingest."
+                    )
                 return {
                     "status": "noop",
                     "collection_id": collection_id,
                     "manifest_sha256": collection_manifest_sha,
+                    "logical_content_sha256": logical_content_sha,
                     "db_path": str(target_db),
                 }
             raise ValueError(
                 f"Collection '{collection_id}' already exists with conflicting manifest SHA-256"
             )
 
-        conn.execute("BEGIN IMMEDIATE;")
-
-        now_utc = datetime.now(UTC).isoformat()
-        conn.execute(
-            """INSERT INTO dim_collections
-               (collection_id, collection_version, status, evidence_scope, holdout_excluded,
-                has_clustering, manifest_sha256, created_at, description)
-               VALUES (?, ?, 'completed', 'development_only', 1, ?, ?, ?, ?)""",
-            (
-                collection_id,
-                "1.0.0",
-                1 if m08 is not None else 0,
-                collection_manifest_sha,
-                now_utc,
-                description,
-            ),
-        )
-
-        # Component runs & artifact digests
+        # Check repeated run_id with changed contents under a different collection_id
         comp_runs: list[tuple[Any, ...]] = [
             (
-                collection_id,
-                "phase05",
-                phase05_run_id,
-                "experiment_manifest.json",
-                compute_sha256(m05_raw),
-                "completed",
-                str(m05["code_revision"]),
-                None,
-                None,
-                None,
-                None,
-                str(m05["protocol_sha256"]),
-                str(m05["created_at"]),
+                collection_id, "phase05", phase05_run_id, "experiment_manifest.json",
+                compute_sha256(m05_raw), "completed", str(m05["code_revision"]),
+                None, None, None, None, str(m05["protocol_sha256"]), str(m05["created_at"]),
             ),
             (
-                collection_id,
-                "phase06",
-                phase06_run_id,
-                "rules_manifest.json",
-                compute_sha256(m06_raw),
-                "completed",
-                str(m06["code_revision"]),
-                None,
-                None,
-                None,
-                None,
-                str(m06["rules_config_sha256"]),
-                str(m06["created_at"]),
+                collection_id, "phase06", phase06_run_id, "rules_manifest.json",
+                compute_sha256(m06_raw), "completed", str(m06["code_revision"]),
+                None, None, None, None, str(m06["rules_config_sha256"]), str(m06["created_at"]),
             ),
             (
-                collection_id,
-                "phase07",
-                phase07_run_id,
-                "effort_manifest.json",
-                compute_sha256(m07_raw),
-                "completed",
-                str(m07["code_revision"]),
-                None,
-                _safe_str(m07.get("supersedes_run_id")),
-                _safe_str(m07.get("source_oof_run_id")),
-                _safe_str(m07.get("reused_shap_from_run_id")),
-                str(m07["effort_config_sha256"]),
-                str(m07["created_at"]),
+                collection_id, "phase07", phase07_run_id, "effort_manifest.json",
+                compute_sha256(m07_raw), "completed", str(m07["code_revision"]),
+                None, _safe_str(m07.get("supersedes_run_id")), _safe_str(m07.get("source_oof_run_id")),
+                _safe_str(m07.get("reused_shap_from_run_id")), str(m07["effort_config_sha256"]), str(m07["created_at"]),
             ),
         ]
         if m08 is not None and m08_raw is not None:
             comp_runs.append(
                 (
-                    collection_id,
-                    "phase08",
-                    str(phase08_run_id),
-                    "run_manifest.json",
-                    compute_sha256(m08_raw),
-                    "completed",
-                    str(m08["git_revision"]),
-                    _safe_str(m08.get("clustering_source_sha256")),
-                    _safe_str(m08.get("supersedes_run_id")),
-                    None,
-                    None,
-                    str(m08["config_sha256"]),
-                    str(m08["generated_at_utc"]),
+                    collection_id, "phase08", str(phase08_run_id), "run_manifest.json",
+                    compute_sha256(m08_raw), "completed", str(m08["git_revision"]),
+                    _safe_str(m08.get("clustering_source_sha256")), _safe_str(m08.get("supersedes_run_id")),
+                    None, None, str(m08["config_sha256"]), str(m08["generated_at_utc"]),
                 )
             )
+        for cr in comp_runs:
+            prev_r = conn.execute(
+                "SELECT manifest_sha256 FROM dim_component_runs WHERE stage = ? AND run_id = ? LIMIT 1",
+                (cr[1], cr[2]),
+            ).fetchone()
+            if prev_r is not None and prev_r[0] != cr[4]:
+                raise ValueError(
+                    f"Run ID '{cr[2]}' ({cr[1]}) already registered in another collection with different content"
+                )
+
+        conn.execute("BEGIN IMMEDIATE;")
+        now_utc = datetime.now(UTC).isoformat()
+        conn.execute(
+            """INSERT INTO dim_collections
+               (collection_id, collection_version, status, evidence_scope, holdout_excluded,
+                has_clustering, manifest_sha256, expected_counts_json, logical_content_sha256,
+                created_at, description)
+               VALUES (?, ?, 'completed', 'development_only', 1, ?, ?, ?, ?, ?, ?)""",
+            (
+                collection_id,
+                "1.0.0",
+                1 if m08 is not None else 0,
+                collection_manifest_sha,
+                json.dumps(expected_counts, sort_keys=True),
+                logical_content_sha,
+                now_utc,
+                description,
+            ),
+        )
+
         conn.executemany(
             """INSERT INTO dim_component_runs
                (collection_id, stage, run_id, manifest_filename, manifest_sha256, status,
@@ -517,561 +1056,265 @@ def ingest_collection(
         ):
             for rel, (_, sha, raw_b) in vmap.items():
                 art_rows.append((collection_id, stage_lbl, run_id_v, rel, sha, len(raw_b)))
-        conn.executemany(
-            "INSERT INTO dim_artifact_digests VALUES (?, ?, ?, ?, ?, ?)",
-            art_rows,
-        )
+        conn.executemany("INSERT INTO dim_artifact_digests VALUES (?, ?, ?, ?, ?, ?)", art_rows)
 
         conn.executemany(
-            "INSERT INTO dim_datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO dim_datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ds_records,
         )
         conn.executemany(
             "INSERT INTO dim_protocols VALUES (?, ?, ?, ?, ?)",
             [
-                (
-                    collection_id,
-                    "group_cv",
-                    str(m05["protocol_sha256"]),
-                    1,
-                    "Primary 10-fold stratified group-aware development CV",
-                ),
-                (
-                    collection_id,
-                    "conventional_cv",
-                    str(m05["protocol_sha256"]),
-                    0,
-                    "Methodological comparator 10-fold conventional stratified CV (RQ5)",
-                ),
+                (collection_id, "group_cv", str(m05["protocol_sha256"]), 1, "Primary 10-fold stratified group-aware development CV"),
+                (collection_id, "conventional_cv", str(m05["protocol_sha256"]), 0, "Methodological comparator 10-fold conventional stratified CV (RQ5)"),
             ],
         )
+        conn.executemany("INSERT INTO dim_dev_observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", dev_obs_records)
         conn.executemany(
-            "INSERT INTO dim_dev_observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            dev_obs_records,
-        )
-
-        model_rows = [
-            (
-                collection_id,
-                ms.model_id,
-                ms.display_name,
-                ms.score_type,
-                1 if ms.requires_scaling else 0,
-                json.dumps(m05["model_configs"].get(ms.model_id, {}), sort_keys=True),
-            )
-            for ms in MODEL_SPECS
-        ]
-        conn.executemany("INSERT INTO dim_models VALUES (?, ?, ?, ?, ?, ?)", model_rows)
-
-        policy_rows = [
-            (collection_id, "rf_score_per_loc", "RF Score / LOC", 0.20, "ascending_row_id"),
-            (collection_id, "rf_raw_score", "RF Raw Score", 0.20, "ascending_row_id"),
-            (collection_id, "smallest_first", "Smallest LOC First", 0.20, "ascending_row_id"),
-            (collection_id, "largest_first", "Largest LOC First", 0.20, "ascending_row_id"),
-            (collection_id, "random_baseline", "Random (1,000 perms)", 0.20, "seeded_rng"),
-        ]
-        conn.executemany("INSERT INTO dim_policies VALUES (?, ?, ?, ?, ?)", policy_rows)
-
-        # Phase 05 tables
-        oof_records: list[tuple[Any, ...]] = []
-        for _, r in oof_df.iterrows():
-            ds_id = str(r["dataset_id"])
-            rid = str(r["row_id"])
-            if rid in holdout_ids_by_ds[ds_id] or rid not in dev_ids_by_ds[ds_id]:
-                raise ValueError(f"OOF row_id '{rid}' violates development-only contract")
-            oof_records.append(
-                (
-                    collection_id,
-                    phase05_run_id,
-                    ds_id,
-                    str(r["protocol_id"]),
-                    str(r["model_id"]),
-                    rid,
-                    int(r["fold"]),
-                    str(r["group_id"]),
-                    int(r["true_target"]),
-                    int(r["pred_target"]),
-                    _req_float(r["positive_score"], "positive_score"),
-                    str(r["score_type"]),
-                    _as_bool_int(r["train_group_overlap"]),
-                )
-            )
-        conn.executemany(
-            "INSERT INTO fact_oof_predictions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            oof_records,
-        )
-
-        fm_df = pd.read_csv(v05["fold_metrics.csv"][0], float_precision="round_trip")
-        conn.executemany(
-            "INSERT INTO fact_model_fold_metrics VALUES (" + ",".join(["?"] * 32) + ")",
+            "INSERT INTO dim_models VALUES (?, ?, ?, ?, ?, ?)",
             [
                 (
-                    collection_id,
-                    phase05_run_id,
-                    str(r["dataset_id"]),
-                    str(r["protocol_id"]),
-                    str(r["model_id"]),
-                    int(r["fold"]),
-                    int(r["train_obs"]),
-                    int(r["val_obs"]),
-                    int(r["train_groups"]),
-                    int(r["val_groups"]),
-                    int(r["shared_groups"]),
-                    int(r["train_positives"]),
-                    int(r["val_positives"]),
-                    int(r["feature_count_after_prep"]),
-                    _req_float(r["fit_time_s"], "fit_time_s"),
-                    _req_float(r["pred_time_s"], "pred_time_s"),
-                    int(r["n_samples"]),
-                    int(r["positive_count"]),
-                    int(r["negative_count"]),
-                    _req_float(r["positive_prevalence"], "positive_prevalence"),
-                    int(r["tp"]),
-                    int(r["fp"]),
-                    int(r["tn"]),
-                    int(r["fn"]),
-                    _req_float(r["average_precision"], "average_precision"),
-                    _safe_float(r["roc_auc"]),
-                    _req_float(r["accuracy"], "accuracy"),
-                    _req_float(r["balanced_accuracy"], "balanced_accuracy"),
-                    _req_float(r["precision"], "precision"),
-                    _req_float(r["recall"], "recall"),
-                    _req_float(r["f1"], "f1"),
-                    _req_float(r["mcc"], "mcc"),
+                    collection_id, ms.model_id, ms.display_name, ms.score_type,
+                    1 if ms.requires_scaling else 0,
+                    json.dumps(m05["model_configs"].get(ms.model_id, {}), sort_keys=True),
                 )
-                for _, r in fm_df.iterrows()
+                for ms in MODEL_SPECS
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO dim_policies VALUES (?, ?, ?, ?, ?)",
+            [
+                (collection_id, "rf_score_per_loc", "RF Score / LOC", 0.20, "ascending_row_id"),
+                (collection_id, "rf_raw_score", "RF Raw Score", 0.20, "ascending_row_id"),
+                (collection_id, "smallest_first", "Smallest LOC First", 0.20, "ascending_row_id"),
+                (collection_id, "largest_first", "Largest LOC First", 0.20, "ascending_row_id"),
+                (collection_id, "random_baseline", "Random (1,000 perms)", 0.20, "seeded_rng"),
             ],
         )
 
-        ms_df = pd.read_csv(v05["model_summary.csv"][0], float_precision="round_trip")
+        if _inject_mid_tx_error:
+            raise RuntimeError("Injected mid-transaction failure")
+
+        conn.executemany("INSERT INTO fact_oof_predictions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", oof_records)
+        conn.executemany("INSERT INTO fact_model_fold_metrics VALUES (" + ",".join(["?"] * 32) + ")", fold_metric_records)
         conn.executemany(
             "INSERT INTO fact_model_summaries VALUES (" + ",".join(["?"] * 42) + ")",
             [
                 (
-                    collection_id,
-                    phase05_run_id,
-                    str(r["dataset_id"]),
-                    str(r["protocol_id"]),
-                    str(r["model_id"]),
-                    str(r["display_name"]),
-                    str(r["score_type"]),
-                    _req_float(r["positive_prevalence"], "positive_prevalence"),
-                    int(r["n_folds"]),
-                    int(r["total_val_samples"]),
-                    int(r["total_positives"]),
-                    int(r["total_tp"]),
-                    int(r["total_fp"]),
-                    int(r["total_tn"]),
-                    int(r["total_fn"]),
-                    _req_float(r["mean_fit_time_s"], "mean_fit_time_s"),
-                    _req_float(r["mean_pred_time_s"], "mean_pred_time_s"),
-                    _req_float(r["total_fit_time_s"], "total_fit_time_s"),
-                    _req_float(r["total_pred_time_s"], "total_pred_time_s"),
-                    _req_float(r["average_precision_mean"], "average_precision_mean"),
-                    _req_float(r["average_precision_std"], "average_precision_std"),
-                    _safe_float(r["roc_auc_mean"]),
-                    _safe_float(r["roc_auc_std"]),
-                    _req_float(r["accuracy_mean"], "accuracy_mean"),
-                    _req_float(r["accuracy_std"], "accuracy_std"),
-                    _req_float(r["balanced_accuracy_mean"], "balanced_accuracy_mean"),
-                    _req_float(r["balanced_accuracy_std"], "balanced_accuracy_std"),
-                    _req_float(r["precision_mean"], "precision_mean"),
-                    _req_float(r["precision_std"], "precision_std"),
-                    _req_float(r["recall_mean"], "recall_mean"),
-                    _req_float(r["recall_std"], "recall_std"),
-                    _req_float(r["f1_mean"], "f1_mean"),
-                    _req_float(r["f1_std"], "f1_std"),
-                    _req_float(r["mcc_mean"], "mcc_mean"),
-                    _req_float(r["mcc_std"], "mcc_std"),
-                    _req_float(r["pooled_average_precision"], "pooled_average_precision"),
-                    _safe_float(r["pooled_roc_auc"]),
-                    _req_float(r["pooled_f1"], "pooled_f1"),
-                    _req_float(r["pooled_precision"], "pooled_precision"),
-                    _req_float(r["pooled_recall"], "pooled_recall"),
-                    _req_float(r["pooled_mcc"], "pooled_mcc"),
+                    collection_id, phase05_run_id, str(r["dataset_id"]), str(r["protocol_id"]), str(r["model_id"]),
+                    str(r["display_name"]), str(r["score_type"]), _req_float(r["positive_prevalence"], "positive_prevalence"),
+                    int(r["n_folds"]), int(r["total_val_samples"]), int(r["total_positives"]),
+                    int(r["total_tp"]), int(r["total_fp"]), int(r["total_tn"]), int(r["total_fn"]),
+                    _req_float(r["mean_fit_time_s"], "mean_fit_time_s"), _req_float(r["mean_pred_time_s"], "mean_pred_time_s"),
+                    _req_float(r["total_fit_time_s"], "total_fit_time_s"), _req_float(r["total_pred_time_s"], "total_pred_time_s"),
+                    _req_float(r["average_precision_mean"], "average_precision_mean"), _req_float(r["average_precision_std"], "average_precision_std"),
+                    _safe_float(r["roc_auc_mean"]), _safe_float(r["roc_auc_std"]),
+                    _req_float(r["accuracy_mean"], "accuracy_mean"), _req_float(r["accuracy_std"], "accuracy_std"),
+                    _req_float(r["balanced_accuracy_mean"], "balanced_accuracy_mean"), _req_float(r["balanced_accuracy_std"], "balanced_accuracy_std"),
+                    _req_float(r["precision_mean"], "precision_mean"), _req_float(r["precision_std"], "precision_std"),
+                    _req_float(r["recall_mean"], "recall_mean"), _req_float(r["recall_std"], "recall_std"),
+                    _req_float(r["f1_mean"], "f1_mean"), _req_float(r["f1_std"], "f1_std"),
+                    _req_float(r["mcc_mean"], "mcc_mean"), _req_float(r["mcc_std"], "mcc_std"),
+                    _req_float(r["pooled_average_precision"], "pooled_average_precision"), _safe_float(r["pooled_roc_auc"]),
+                    _req_float(r["pooled_f1"], "pooled_f1"), _req_float(r["pooled_precision"], "pooled_precision"),
+                    _req_float(r["pooled_recall"], "pooled_recall"), _req_float(r["pooled_mcc"], "pooled_mcc"),
                     int(r["rank_by_mean_ap"]),
                 )
                 for _, r in ms_df.iterrows()
             ],
         )
-
-        pc_df = pd.read_csv(v05["protocol_comparison.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_protocol_comparison VALUES (" + ",".join(["?"] * 33) + ")",
             [
                 (
-                    collection_id,
-                    phase05_run_id,
-                    str(r["dataset_id"]),
-                    str(r["model_id"]),
-                    str(r["display_name"]),
+                    collection_id, phase05_run_id, str(r["dataset_id"]), str(r["model_id"]), str(r["display_name"]),
                     _req_float(r["group_average_precision_mean"], "group_average_precision_mean"),
                     _req_float(r["conv_average_precision_mean"], "conv_average_precision_mean"),
                     _req_float(r["delta_average_precision"], "delta_average_precision"),
                     _req_float(r["delta_average_precision_pp"], "delta_average_precision_pp"),
-                    _safe_float(r["group_roc_auc_mean"]),
-                    _safe_float(r["conv_roc_auc_mean"]),
-                    _safe_float(r["delta_roc_auc"]),
-                    _safe_float(r["delta_roc_auc_pp"]),
-                    _req_float(r["group_f1_mean"], "group_f1_mean"),
-                    _req_float(r["conv_f1_mean"], "conv_f1_mean"),
-                    _req_float(r["delta_f1"], "delta_f1"),
-                    _req_float(r["delta_f1_pp"], "delta_f1_pp"),
-                    _req_float(r["group_precision_mean"], "group_precision_mean"),
-                    _req_float(r["conv_precision_mean"], "conv_precision_mean"),
-                    _req_float(r["delta_precision"], "delta_precision"),
-                    _req_float(r["delta_precision_pp"], "delta_precision_pp"),
-                    _req_float(r["group_recall_mean"], "group_recall_mean"),
-                    _req_float(r["conv_recall_mean"], "conv_recall_mean"),
-                    _req_float(r["delta_recall"], "delta_recall"),
-                    _req_float(r["delta_recall_pp"], "delta_recall_pp"),
+                    _safe_float(r["group_roc_auc_mean"]), _safe_float(r["conv_roc_auc_mean"]),
+                    _safe_float(r["delta_roc_auc"]), _safe_float(r["delta_roc_auc_pp"]),
+                    _req_float(r["group_f1_mean"], "group_f1_mean"), _req_float(r["conv_f1_mean"], "conv_f1_mean"),
+                    _req_float(r["delta_f1"], "delta_f1"), _req_float(r["delta_f1_pp"], "delta_f1_pp"),
+                    _req_float(r["group_precision_mean"], "group_precision_mean"), _req_float(r["conv_precision_mean"], "conv_precision_mean"),
+                    _req_float(r["delta_precision"], "delta_precision"), _req_float(r["delta_precision_pp"], "delta_precision_pp"),
+                    _req_float(r["group_recall_mean"], "group_recall_mean"), _req_float(r["conv_recall_mean"], "conv_recall_mean"),
+                    _req_float(r["delta_recall"], "delta_recall"), _req_float(r["delta_recall_pp"], "delta_recall_pp"),
                     _req_float(r["group_balanced_accuracy_mean"], "group_balanced_accuracy_mean"),
                     _req_float(r["conv_balanced_accuracy_mean"], "conv_balanced_accuracy_mean"),
                     _req_float(r["delta_balanced_accuracy"], "delta_balanced_accuracy"),
                     _req_float(r["delta_balanced_accuracy_pp"], "delta_balanced_accuracy_pp"),
-                    _req_float(r["group_mcc_mean"], "group_mcc_mean"),
-                    _req_float(r["conv_mcc_mean"], "conv_mcc_mean"),
-                    _req_float(r["delta_mcc"], "delta_mcc"),
-                    _req_float(r["delta_mcc_pp"], "delta_mcc_pp"),
+                    _req_float(r["group_mcc_mean"], "group_mcc_mean"), _req_float(r["conv_mcc_mean"], "conv_mcc_mean"),
+                    _req_float(r["delta_mcc"], "delta_mcc"), _req_float(r["delta_mcc_pp"], "delta_mcc_pp"),
                 )
                 for _, r in pc_df.iterrows()
             ],
         )
-
-        ls_df = pd.read_csv(v05["leakage_subgroups.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_leakage_subgroups VALUES (" + ",".join(["?"] * 22) + ")",
             [
                 (
-                    collection_id,
-                    phase05_run_id,
-                    str(r["dataset_id"]),
-                    str(r["model_id"]),
-                    str(r["display_name"]),
-                    str(r["subgroup"]),
-                    int(r["n_samples"]),
-                    int(r["positive_count"]),
-                    int(r["negative_count"]),
+                    collection_id, phase05_run_id, str(r["dataset_id"]), str(r["model_id"]),
+                    str(r["display_name"]), str(r["subgroup"]), int(r["n_samples"]),
+                    int(r["positive_count"]), int(r["negative_count"]),
                     _req_float(r["positive_prevalence"], "positive_prevalence"),
-                    int(r["tp"]),
-                    int(r["fp"]),
-                    int(r["tn"]),
-                    int(r["fn"]),
-                    _req_float(r["average_precision"], "average_precision"),
-                    _safe_float(r["roc_auc"]),
-                    _req_float(r["accuracy"], "accuracy"),
-                    _req_float(r["balanced_accuracy"], "balanced_accuracy"),
-                    _req_float(r["precision"], "precision"),
-                    _req_float(r["recall"], "recall"),
-                    _req_float(r["f1"], "f1"),
-                    _req_float(r["mcc"], "mcc"),
+                    int(r["tp"]), int(r["fp"]), int(r["tn"]), int(r["fn"]),
+                    _req_float(r["average_precision"], "average_precision"), _safe_float(r["roc_auc"]),
+                    _req_float(r["accuracy"], "accuracy"), _req_float(r["balanced_accuracy"], "balanced_accuracy"),
+                    _req_float(r["precision"], "precision"), _req_float(r["recall"], "recall"),
+                    _req_float(r["f1"], "f1"), _req_float(r["mcc"], "mcc"),
                 )
                 for _, r in ls_df.iterrows()
             ],
         )
 
-        curves_json = json.loads(v05["curves.json"][2].decode("utf-8"))
         curve_pt_rows: list[tuple[Any, ...]] = []
         for ds_model_key, cdata in curves_json.items():
             ds_id_k, model_k = ds_model_key.split(":", 1)
             for idx, pt in enumerate(cdata.get("pr", [])):
                 curve_pt_rows.append(
-                    (
-                        collection_id,
-                        phase05_run_id,
-                        ds_id_k,
-                        "group_cv",
-                        model_k,
-                        "pr",
-                        idx,
-                        float(pt["recall"]),
-                        float(pt["precision"]),
-                    )
+                    (collection_id, phase05_run_id, ds_id_k, "group_cv", model_k, "pr", idx, float(pt["recall"]), float(pt["precision"]))
                 )
             for idx, pt in enumerate(cdata.get("roc", [])):
                 curve_pt_rows.append(
-                    (
-                        collection_id,
-                        phase05_run_id,
-                        ds_id_k,
-                        "group_cv",
-                        model_k,
-                        "roc",
-                        idx,
-                        float(pt["fpr"]),
-                        float(pt["tpr"]),
-                    )
+                    (collection_id, phase05_run_id, ds_id_k, "group_cv", model_k, "roc", idx, float(pt["fpr"]), float(pt["tpr"]))
                 )
-        conn.executemany(
-            "INSERT INTO fact_classification_curves VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            curve_pt_rows,
-        )
+        conn.executemany("INSERT INTO fact_classification_curves VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", curve_pt_rows)
 
-        # Phase 06 tables
-        rb_df = pd.read_csv(v06["bin_definitions.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_rule_bins VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
-                    collection_id,
-                    phase06_run_id,
-                    str(r["dataset_id"]),
-                    int(r["fold"]),
-                    str(r["feature_name"]),
-                    str(r["mode"]),
-                    str(r["cut_points"]),
-                    str(r["intervals"]),
-                    _req_float(r["train_min"], "train_min"),
-                    _req_float(r["train_max"], "train_max"),
+                    collection_id, phase06_run_id, str(r["dataset_id"]), int(r["fold"]),
+                    str(r["feature_name"]), str(r["mode"]), str(r["cut_points"]), str(r["intervals"]),
+                    _req_float(r["train_min"], "train_min"), _req_float(r["train_max"], "train_max"),
                 )
                 for _, r in rb_df.iterrows()
             ],
         )
-
-        ip_df = pd.read_csv(v06["itemset_parity.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_itemset_parity VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
-                    collection_id,
-                    phase06_run_id,
-                    str(r["dataset_id"]),
-                    int(r["fold"]),
-                    int(r["n_train"]),
-                    int(r["effective_min_count"]),
-                    int(r["apriori_itemsets"]),
-                    int(r["fpgrowth_itemsets"]),
-                    int(r["exhaustive_itemsets"]),
+                    collection_id, phase06_run_id, str(r["dataset_id"]), int(r["fold"]),
+                    int(r["n_train"]), int(r["effective_min_count"]),
+                    int(r["apriori_itemsets"]), int(r["fpgrowth_itemsets"]), int(r["exhaustive_itemsets"]),
                     _as_bool_int(r["exact_parity"]),
                 )
                 for _, r in ip_df.iterrows()
             ],
         )
-
-        rt_df = pd.read_csv(v06["runtime_summary.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_rule_runtime VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
-                    collection_id,
-                    phase06_run_id,
-                    str(r["dataset_id"]),
-                    int(r["fold"]),
-                    int(r["n_train"]),
-                    _req_float(r["encoding_time_s"], "encoding_time_s"),
-                    _req_float(r["apriori_median_s"], "apriori_median_s"),
-                    _req_float(r["apriori_iqr_s"], "apriori_iqr_s"),
-                    _req_float(r["fpgrowth_median_s"], "fpgrowth_median_s"),
-                    _req_float(r["fpgrowth_iqr_s"], "fpgrowth_iqr_s"),
+                    collection_id, phase06_run_id, str(r["dataset_id"]), int(r["fold"]),
+                    int(r["n_train"]), _req_float(r["encoding_time_s"], "encoding_time_s"),
+                    _req_float(r["apriori_median_s"], "apriori_median_s"), _req_float(r["apriori_iqr_s"], "apriori_iqr_s"),
+                    _req_float(r["fpgrowth_median_s"], "fpgrowth_median_s"), _req_float(r["fpgrowth_iqr_s"], "fpgrowth_iqr_s"),
                 )
                 for _, r in rt_df.iterrows()
             ],
         )
-
-        re_df = pd.read_csv(v06["rules_fold_evaluation.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_rules_fold_evaluation VALUES (" + ",".join(["?"] * 31) + ")",
             [
                 (
-                    collection_id,
-                    phase06_run_id,
-                    str(r["dataset_id"]),
-                    int(r["fold"]),
-                    str(r["pattern_id"]),
-                    str(r["exact_rule_id"]),
-                    int(r["antecedent_size"]),
-                    _as_bool_int(r["is_redundant"]),
-                    int(r["train_n"]),
-                    int(r["train_positives"]),
-                    int(r["train_count_x"]),
-                    int(r["train_count_x_pos"]),
-                    _req_float(r["train_coverage"], "train_coverage"),
-                    _req_float(r["train_support"], "train_support"),
-                    _req_float(r["train_confidence"], "train_confidence"),
-                    _req_float(r["train_lift"], "train_lift"),
-                    _req_float(r["train_conf_gain"], "train_conf_gain"),
-                    int(r["train_covered_groups"]),
+                    collection_id, phase06_run_id, str(r["dataset_id"]), int(r["fold"]),
+                    str(r["pattern_id"]), str(r["exact_rule_id"]), int(r["antecedent_size"]), _as_bool_int(r["is_redundant"]),
+                    int(r["train_n"]), int(r["train_positives"]), int(r["train_count_x"]), int(r["train_count_x_pos"]),
+                    _req_float(r["train_coverage"], "train_coverage"), _req_float(r["train_support"], "train_support"),
+                    _req_float(r["train_confidence"], "train_confidence"), _req_float(r["train_lift"], "train_lift"),
+                    _req_float(r["train_conf_gain"], "train_conf_gain"), int(r["train_covered_groups"]),
                     _req_float(r["train_largest_group_frac"], "train_largest_group_frac"),
-                    int(r["val_n"]),
-                    int(r["val_positives"]),
-                    int(r["val_count_x"]),
-                    int(r["val_count_x_pos"]),
-                    _req_float(r["val_coverage"], "val_coverage"),
-                    _req_float(r["val_support"], "val_support"),
-                    _safe_float(r["val_confidence"]),
-                    _safe_float(r["val_lift"]),
-                    _safe_float(r["val_conf_gain"]),
-                    int(r["val_covered_groups"]),
-                    _safe_float(r["val_largest_group_frac"]),
-                    _safe_str(r["val_undefined_reason"]),
+                    int(r["val_n"]), int(r["val_positives"]), int(r["val_count_x"]), int(r["val_count_x_pos"]),
+                    _req_float(r["val_coverage"], "val_coverage"), _req_float(r["val_support"], "val_support"),
+                    _safe_float(r["val_confidence"]), _safe_float(r["val_lift"]), _safe_float(r["val_conf_gain"]),
+                    int(r["val_covered_groups"]), _safe_float(r["val_largest_group_frac"]), _safe_str(r["val_undefined_reason"]),
                 )
                 for _, r in re_df.iterrows()
             ],
         )
-
-        rs_df = pd.read_csv(v06["rule_stability.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_rule_stability VALUES (" + ",".join(["?"] * 17) + ")",
             [
                 (
-                    collection_id,
-                    phase06_run_id,
-                    str(r["dataset_id"]),
-                    str(r["pattern_id"]),
-                    int(r["antecedent_size"]),
-                    int(r["training_fold_count"]),
-                    int(r["evaluable_val_folds"]),
-                    int(r["non_redundant_folds"]),
-                    int(r["distinct_exact_rules"]),
-                    _req_float(r["median_train_lift"], "median_train_lift"),
-                    _safe_float(r["median_val_confidence"]),
-                    _safe_float(r["median_val_lift"]),
-                    _safe_float(r["iqr_val_lift"]),
-                    _req_float(r["median_val_coverage"], "median_val_coverage"),
-                    _safe_float(r["frac_evaluable_lift_gt1"]),
-                    int(r["total_val_matches"]),
-                    int(r["total_val_pos_matches"]),
+                    collection_id, phase06_run_id, str(r["dataset_id"]), str(r["pattern_id"]),
+                    int(r["antecedent_size"]), int(r["training_fold_count"]), int(r["evaluable_val_folds"]),
+                    int(r["non_redundant_folds"]), int(r["distinct_exact_rules"]),
+                    _req_float(r["median_train_lift"], "median_train_lift"), _safe_float(r["median_val_confidence"]),
+                    _safe_float(r["median_val_lift"]), _safe_float(r["iqr_val_lift"]),
+                    _req_float(r["median_val_coverage"], "median_val_coverage"), _safe_float(r["frac_evaluable_lift_gt1"]),
+                    int(r["total_val_matches"]), int(r["total_val_pos_matches"]),
                 )
                 for _, r in rs_df.iterrows()
             ],
         )
-
-        sl_json = json.loads(v06["shortlist.json"][2].decode("utf-8"))
         sl_rows: list[tuple[Any, ...]] = []
         for ds_id_k, items in sl_json.items():
             for rank_idx, rec in enumerate(items, start=1):
-                sl_rows.append(
-                    (
-                        collection_id,
-                        phase06_run_id,
-                        ds_id_k,
-                        rank_idx,
-                        str(rec["pattern_id"]),
-                        json.dumps(rec, sort_keys=True),
-                    )
-                )
+                sl_rows.append((collection_id, phase06_run_id, ds_id_k, rank_idx, str(rec["pattern_id"]), json.dumps(rec, sort_keys=True)))
         conn.executemany("INSERT INTO fact_rule_shortlist VALUES (?, ?, ?, ?, ?, ?)", sl_rows)
 
-        # Phase 07 tables
-        ef_df = pd.read_csv(v07["effort_fold_results.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_effort_fold_results VALUES (" + ",".join(["?"] * 14) + ")",
             [
                 (
-                    collection_id,
-                    phase07_run_id,
-                    str(r["dataset_id"]),
-                    int(r["fold"]),
-                    str(r["policy"]),
-                    int(r["eligible_modules"]),
-                    _req_float(r["eligible_loc"], "eligible_loc"),
-                    _req_float(r["budget_loc"], "budget_loc"),
-                    int(r["eligible_defective_modules"]),
-                    _req_float(r["modules_reviewed"], "modules_reviewed"),
-                    _req_float(r["spent_loc"], "spent_loc"),
-                    _req_float(r["spent_loc_pct"], "spent_loc_pct"),
-                    _req_float(r["found_defective_modules"], "found_defective_modules"),
+                    collection_id, phase07_run_id, str(r["dataset_id"]), int(r["fold"]), str(r["policy"]),
+                    int(r["eligible_modules"]), _req_float(r["eligible_loc"], "eligible_loc"),
+                    _req_float(r["budget_loc"], "budget_loc"), int(r["eligible_defective_modules"]),
+                    _req_float(r["modules_reviewed"], "modules_reviewed"), _req_float(r["spent_loc"], "spent_loc"),
+                    _req_float(r["spent_loc_pct"], "spent_loc_pct"), _req_float(r["found_defective_modules"], "found_defective_modules"),
                     _safe_float(r["recall_at_20pct_loc"]),
                 )
                 for _, r in ef_df.iterrows()
             ],
         )
-
-        es_df = pd.read_csv(v07["effort_summary.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_effort_summaries VALUES (" + ",".join(["?"] * 13) + ")",
             [
                 (
-                    collection_id,
-                    phase07_run_id,
-                    str(r["dataset_id"]),
-                    str(r["policy"]),
-                    _safe_float(r["fold_recall_mean"]),
-                    _req_float(r["fold_recall_std"], "fold_recall_std"),
-                    _safe_float(r["pooled_recall_at_20pct_loc"]),
-                    _req_float(r["pooled_modules_reviewed"], "pooled_modules_reviewed"),
-                    int(r["pooled_eligible_modules"]),
-                    _req_float(r["pooled_spent_loc"], "pooled_spent_loc"),
-                    _req_float(r["pooled_eligible_loc"], "pooled_eligible_loc"),
-                    _req_float(r["pooled_found_defective"], "pooled_found_defective"),
+                    collection_id, phase07_run_id, str(r["dataset_id"]), str(r["policy"]),
+                    _safe_float(r["fold_recall_mean"]), _req_float(r["fold_recall_std"], "fold_recall_std"),
+                    _safe_float(r["pooled_recall_at_20pct_loc"]), _req_float(r["pooled_modules_reviewed"], "pooled_modules_reviewed"),
+                    int(r["pooled_eligible_modules"]), _req_float(r["pooled_spent_loc"], "pooled_spent_loc"),
+                    _req_float(r["pooled_eligible_loc"], "pooled_eligible_loc"), _req_float(r["pooled_found_defective"], "pooled_found_defective"),
                     int(r["pooled_eligible_defective"]),
                 )
                 for _, r in es_df.iterrows()
             ],
         )
-
-        conn.executemany(
-            "INSERT INTO fact_effort_curves VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    collection_id,
-                    phase07_run_id,
-                    str(r["dataset_id"]),
-                    str(r["policy"]),
-                    _req_float(r["loc_fraction"], "loc_fraction"),
-                    _safe_float(r["mean_recall"]),
-                    _safe_float(r["std_recall"]),
-                    _safe_str(r["null_reason"]),
-                )
-                for _, r in curve_df.iterrows()
-            ],
-        )
-
+        conn.executemany("INSERT INTO fact_effort_curves VALUES (?, ?, ?, ?, ?, ?, ?, ?)", effort_curve_records)
         conn.executemany(
             "INSERT INTO fact_random_fold_curve_details VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
-                    collection_id,
-                    phase07_run_id,
-                    str(r["dataset_id"]),
-                    int(r["fold"]),
-                    _req_float(r["loc_fraction"], "loc_fraction"),
-                    int(r["n_permutations"]),
-                    int(r["eligible_defective_modules"]),
-                    int(r["perm_found_sum"]),
-                    _safe_float(r["fold_mean_recall"]),
-                    _safe_float(r["empirical_min_recall"]),
-                    _safe_float(r["empirical_max_recall"]),
+                    collection_id, phase07_run_id, str(r["dataset_id"]), int(r["fold"]),
+                    _req_float(r["loc_fraction"], "loc_fraction"), int(r["n_permutations"]),
+                    int(r["eligible_defective_modules"]), int(r["perm_found_sum"]),
+                    _safe_float(r["fold_mean_recall"]), _safe_float(r["empirical_min_recall"]), _safe_float(r["empirical_max_recall"]),
                 )
                 for _, r in rand_df.iterrows()
             ],
         )
-
-        sf_df = pd.read_csv(v07["shap_fold_importance.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_shap_fold_importance VALUES (?, ?, ?, ?, ?, ?)",
             [
-                (
-                    collection_id,
-                    phase07_run_id,
-                    str(r["dataset_id"]),
-                    int(r["fold"]),
-                    str(r["feature_name"]),
-                    _req_float(r["mean_abs_shap"], "mean_abs_shap"),
-                )
+                (collection_id, phase07_run_id, str(r["dataset_id"]), int(r["fold"]), str(r["feature_name"]), _req_float(r["mean_abs_shap"], "mean_abs_shap"))
                 for _, r in sf_df.iterrows()
             ],
         )
-
-        sg_df = pd.read_csv(v07["shap_global_importance.csv"][0], float_precision="round_trip")
         conn.executemany(
             "INSERT INTO fact_shap_global_importance VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
-                    collection_id,
-                    phase07_run_id,
-                    str(r["dataset_id"]),
-                    str(r["feature_name"]),
-                    int(r["folds_present"]),
-                    _req_float(r["mean_abs_shap"], "mean_abs_shap"),
-                    _req_float(r["std_abs_shap"], "std_abs_shap"),
-                    int(r["rank"]),
+                    collection_id, phase07_run_id, str(r["dataset_id"]), str(r["feature_name"]),
+                    int(r["folds_present"]), _req_float(r["mean_abs_shap"], "mean_abs_shap"),
+                    _req_float(r["std_abs_shap"], "std_abs_shap"), int(r["rank"]),
                 )
                 for _, r in sg_df.iterrows()
             ],
         )
-
-        sh_ex_json = json.loads(v07["shap_local_examples.json"][2].decode("utf-8"))
         sh_ex_rows: list[tuple[Any, ...]] = []
         for ds_id_k, role_map in sh_ex_json.items():
             for role_k, rec in role_map.items():
@@ -1082,185 +1325,35 @@ def ingest_collection(
                     raise ValueError(f"SHAP example row_id '{rid}' violates development-only contract")
                 sh_ex_rows.append(
                     (
-                        collection_id,
-                        phase07_run_id,
-                        ds_id_k,
-                        role_k,
-                        rid,
-                        str(rec["group_id"]),
-                        int(rec["fold"]),
-                        int(rec["true_target"]),
-                        int(rec["pred_target"]),
-                        _req_float(rec["rf_score"], "rf_score"),
-                        _req_float(rec["loc"], "loc"),
-                        _req_float(rec["base_value"], "base_value"),
-                        _req_float(rec["shap_sum"], "shap_sum"),
-                        str(rec["top_feature"]),
-                        _req_float(rec["top_feature_shap"], "top_feature_shap"),
+                        collection_id, phase07_run_id, ds_id_k, role_k, rid, str(rec["group_id"]),
+                        int(rec["fold"]), int(rec["true_target"]), int(rec["pred_target"]),
+                        _req_float(rec["rf_score"], "rf_score"), _req_float(rec["loc"], "loc"),
+                        _req_float(rec["base_value"], "base_value"), _req_float(rec["shap_sum"], "shap_sum"),
+                        str(rec["top_feature"]), _req_float(rec["top_feature_shap"], "top_feature_shap"),
                         json.dumps(rec["shap_vector"], sort_keys=True),
                     )
                 )
-        conn.executemany(
-            "INSERT INTO fact_shap_local_examples VALUES (" + ",".join(["?"] * 16) + ")",
-            sh_ex_rows,
-        )
+        conn.executemany("INSERT INTO fact_shap_local_examples VALUES (" + ",".join(["?"] * 16) + ")", sh_ex_rows)
 
-        # Phase 08 tables (optional)
         if m08 is not None and phase08_run_id is not None:
-            kpf_df = pd.read_csv(v08["tables/kmeans_per_fit.csv"][0], float_precision="round_trip")
-            conn.executemany(
-                "INSERT INTO fact_kmeans_per_fit VALUES (" + ",".join(["?"] * 14) + ")",
-                [
-                    (
-                        collection_id,
-                        phase08_run_id,
-                        str(r["dataset_id"]),
-                        int(r["k"]),
-                        int(r["seed"]),
-                        _req_float(r["inertia"], "inertia"),
-                        int(r["n_unique_clusters"]),
-                        _as_bool_int(r["collapsed"]),
-                        int(r["smallest_cluster_count"]),
-                        _req_float(r["smallest_cluster_fraction"], "smallest_cluster_fraction"),
-                        str(r["cluster_sizes_json"]),
-                        _safe_float(r["silhouette"]),
-                        _safe_str(r["silhouette_null_reason"]),
-                        _req_float(r["mean_ari_with_other_seeds"], "mean_ari_with_other_seeds"),
-                    )
-                    for _, r in kpf_df.iterrows()
-                ],
-            )
+            conn.executemany("INSERT INTO fact_kmeans_per_fit VALUES (" + ",".join(["?"] * 14) + ")", kpf_records)
+            conn.executemany("INSERT INTO fact_kmeans_by_k VALUES (" + ",".join(["?"] * 14) + ")", kbk_records)
+            conn.executemany("INSERT INTO fact_dbscan_grid VALUES (" + ",".join(["?"] * 17) + ")", dbg_records)
+            conn.executemany("INSERT INTO fact_cluster_memberships VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", cluster_mem_records)
+            conn.executemany("INSERT INTO fact_cluster_pca_coords VALUES (?, ?, ?, ?, ?, ?, ?, ?)", cluster_pca_records)
+            conn.executemany("INSERT INTO fact_cluster_profiles VALUES (" + ",".join(["?"] * 19) + ")", prof_records)
 
-            kbk_df = pd.read_csv(v08["tables/kmeans_by_k.csv"][0], float_precision="round_trip")
-            conn.executemany(
-                "INSERT INTO fact_kmeans_by_k VALUES (" + ",".join(["?"] * 14) + ")",
-                [
-                    (
-                        collection_id,
-                        phase08_run_id,
-                        str(r["dataset_id"]),
-                        int(r["k"]),
-                        _as_bool_int(r["all_seeds_valid"]),
-                        int(r["valid_silhouette_count"]),
-                        int(r["collapsed_seed_count"]),
-                        _safe_float(r["mean_silhouette"]),
-                        _req_float(r["std_silhouette"], "std_silhouette"),
-                        _req_float(r["mean_pairwise_ari"], "mean_pairwise_ari"),
-                        _req_float(r["min_pairwise_ari"], "min_pairwise_ari"),
-                        _req_float(r["max_pairwise_ari"], "max_pairwise_ari"),
-                        _req_float(r["mean_inertia"], "mean_inertia"),
-                        _req_float(r["min_smallest_cluster_fraction"], "min_smallest_cluster_fraction"),
-                    )
-                    for _, r in kbk_df.iterrows()
-                ],
-            )
-
-            dbg_df = pd.read_csv(v08["tables/dbscan_grid.csv"][0], float_precision="round_trip")
-            conn.executemany(
-                "INSERT INTO fact_dbscan_grid VALUES (" + ",".join(["?"] * 17) + ")",
-                [
-                    (
-                        collection_id,
-                        phase08_run_id,
-                        str(r["dataset_id"]),
-                        int(r["min_samples"]),
-                        int(r["eps_percentile"]),
-                        _req_float(r["eps"], "eps"),
-                        int(r["n_clusters_excl_noise"]),
-                        int(r["noise_count"]),
-                        _req_float(r["noise_fraction"], "noise_fraction"),
-                        int(r["non_noise_count"]),
-                        _req_float(r["non_noise_coverage"], "non_noise_coverage"),
-                        int(r["largest_cluster_count"]),
-                        int(r["smallest_cluster_count"]),
-                        str(r["cluster_sizes_json"]),
-                        _safe_float(r["non_noise_silhouette"]),
-                        _safe_str(r["silhouette_null_reason"]),
-                        _as_bool_int(r["meets_coverage_threshold"]),
-                    )
-                    for _, r in dbg_df.iterrows()
-                ],
-            )
-
-            for ds_id in datasets:
-                mem_df = pd.read_csv(v08[f"tables/{ds_id}_memberships.csv"][0], float_precision="round_trip")
-                conn.executemany(
-                    "INSERT INTO fact_cluster_memberships VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        (
-                            collection_id,
-                            phase08_run_id,
-                            str(r["dataset_id"]),
-                            str(r["row_id"]),
-                            int(r["kmeans_k"]) if pd.notna(r["kmeans_k"]) else None,
-                            int(r["kmeans_seed"]) if pd.notna(r["kmeans_seed"]) else None,
-                            int(r["kmeans_cluster"]),
-                            _as_bool_int(r["dbscan_is_qualified_main"]),
-                            int(r["dbscan_cluster"]),
-                        )
-                        for _, r in mem_df.iterrows()
-                    ],
-                )
-                pca_df = pd.read_csv(v08[f"tables/{ds_id}_pca_coords.csv"][0], float_precision="round_trip")
-                conn.executemany(
-                    "INSERT INTO fact_cluster_pca_coords VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        (
-                            collection_id,
-                            phase08_run_id,
-                            str(r["dataset_id"]),
-                            str(r["row_id"]),
-                            _req_float(r["pc1"], "pc1"),
-                            _req_float(r["pc2"], "pc2"),
-                            int(r["kmeans_cluster"]),
-                            int(r["dbscan_cluster"]),
-                        )
-                        for _, r in pca_df.iterrows()
-                    ],
-                )
-
-            prof_rows: list[tuple[Any, ...]] = []
-            for algo, rel in (
-                ("kmeans", "tables/kmeans_cluster_profiles.csv"),
-                ("dbscan", "tables/dbscan_cluster_profiles.csv"),
-            ):
-                pdf = pd.read_csv(v08[rel][0], float_precision="round_trip")
-                med_cols = [c for c in pdf.columns if c.startswith("median_")]
-                for _, r in pdf.iterrows():
-                    med_map = {c.removeprefix("median_"): float(r[c]) for c in med_cols}
-                    prof_rows.append(
-                        (
-                            collection_id,
-                            phase08_run_id,
-                            str(r["dataset_id"]),
-                            algo,
-                            str(r["method"]),
-                            int(r["cluster_id"]),
-                            _as_bool_int(r["is_noise"]),
-                            int(r["row_count"]),
-                            _req_float(r["fraction_of_dev"], "fraction_of_dev"),
-                            int(r["distinct_predictor_groups"]),
-                            str(r["largest_group_id"]),
-                            int(r["largest_group_rows"]),
-                            _req_float(r["largest_group_share"], "largest_group_share"),
-                            int(r["defective_count"]),
-                            int(r["non_defective_count"]),
-                            _req_float(r["defect_prevalence"], "defect_prevalence"),
-                            _req_float(r["project_baseline_prevalence"], "project_baseline_prevalence"),
-                            _req_float(r["prevalence_ratio_vs_baseline"], "prevalence_ratio_vs_baseline"),
-                            json.dumps(med_map, sort_keys=True),
-                        )
-                    )
-            conn.executemany(
-                "INSERT INTO fact_cluster_profiles VALUES (" + ",".join(["?"] * 19) + ")",
-                prof_rows,
-            )
+        # Verify stored rows before committing!
+        act_counts, act_sha = _compute_logical_content_digest_from_sql(conn, collection_id)
+        if act_counts != expected_counts or act_sha != logical_content_sha:
+            raise AssertionError("Post-insert SQL content verification failed before commit")
 
         conn.execute("COMMIT;")
         return {
             "status": "ingested",
             "collection_id": collection_id,
             "manifest_sha256": collection_manifest_sha,
+            "logical_content_sha256": logical_content_sha,
             "db_path": str(target_db),
             "datasets": datasets,
             "has_clustering": m08 is not None,
@@ -1278,28 +1371,29 @@ def verify_warehouse_collection(
     db_path: Path | None = None,
     paths: ResearchPaths | None = None,
 ) -> dict[str, Any]:
-    """Verify schema version, foreign keys, zero holdout leakage, and SQL row counts."""
+    """Verify schema version, foreign keys, zero holdout leakage, counts, and logical content digest."""
     target_db = db_path or default_warehouse_db_path(paths)
     if not target_db.exists():
         raise FileNotFoundError(f"Warehouse database not found: {target_db}")
 
+    _verify_existing_warehouse_identity(target_db)
     uri = f"file:{target_db.resolve().as_posix()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
     try:
-        schema_row = conn.execute("SELECT schema_version FROM schema_metadata LIMIT 1").fetchone()
-        if schema_row is None or schema_row[0] != WAREHOUSE_SCHEMA_VERSION:
-            raise ValueError(f"Incompatible warehouse schema version: {schema_row}")
         fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
         if fk_violations:
             raise AssertionError(f"Foreign key violations detected: {fk_violations}")
 
         col = conn.execute(
-            "SELECT status, evidence_scope, holdout_excluded, has_clustering, manifest_sha256 "
+            "SELECT status, evidence_scope, holdout_excluded, has_clustering, manifest_sha256, "
+            "expected_counts_json, logical_content_sha256 "
             "FROM dim_collections WHERE collection_id = ?",
             (collection_id,),
         ).fetchone()
         if col is None:
             raise ValueError(f"Collection not found: {collection_id}")
+        if col[0] != "completed" or col[1] != "development_only" or col[2] != 1:
+            raise AssertionError(f"Invalid collection governance state for '{collection_id}'")
 
         holdout_leak = conn.execute(
             "SELECT COUNT(*) FROM dim_dev_observations WHERE collection_id = ? AND partition_name != 'development'",
@@ -1308,42 +1402,67 @@ def verify_warehouse_collection(
         if holdout_leak != 0:
             raise AssertionError(f"Non-development observations found: {holdout_leak}")
 
-        counts = {
-            "dev_observations": conn.execute(
-                "SELECT COUNT(*) FROM dim_dev_observations WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "oof_predictions": conn.execute(
-                "SELECT COUNT(*) FROM fact_oof_predictions WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "model_fold_metrics": conn.execute(
-                "SELECT COUNT(*) FROM fact_model_fold_metrics WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "itemset_parity": conn.execute(
-                "SELECT COUNT(*) FROM fact_itemset_parity WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "effort_fold_results": conn.execute(
-                "SELECT COUNT(*) FROM fact_effort_fold_results WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "effort_summaries": conn.execute(
-                "SELECT COUNT(*) FROM fact_effort_summaries WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "effort_curves": conn.execute(
-                "SELECT COUNT(*) FROM fact_effort_curves WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "random_fold_curve_details": conn.execute(
-                "SELECT COUNT(*) FROM fact_random_fold_curve_details WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-            "cluster_memberships": conn.execute(
-                "SELECT COUNT(*) FROM fact_cluster_memberships WHERE collection_id = ?", (collection_id,)
-            ).fetchone()[0],
-        }
+        expected_counts = json.loads(col[5])
+        expected_logical_sha = str(col[6])
+        actual_counts, actual_logical_sha = _compute_logical_content_digest_from_sql(conn, collection_id)
+        if actual_counts != expected_counts:
+            raise AssertionError(f"Stored row count mismatch: {actual_counts} != {expected_counts}")
+        if actual_logical_sha != expected_logical_sha:
+            raise AssertionError(
+                f"Stored logical content digest mismatch: {actual_logical_sha} != {expected_logical_sha}"
+            )
+
         return {
             "verified": True,
             "schema_version": WAREHOUSE_SCHEMA_VERSION,
             "collection_id": collection_id,
             "manifest_sha256": col[4],
+            "logical_content_sha256": actual_logical_sha,
             "has_clustering": bool(col[3]),
-            "counts": counts,
+            "counts": actual_counts,
         }
     finally:
         conn.close()
+
+
+def rebuild_warehouse_collection(
+    collection_id: str,
+    phase05_run_id: str,
+    phase06_run_id: str,
+    phase07_run_id: str,
+    phase08_run_id: str | None = None,
+    paths: ResearchPaths | None = None,
+    db_path: Path | None = None,
+    replace: bool = False,
+    verify_upstream_md5: bool = True,
+) -> dict[str, Any]:
+    """Failure-safe rebuild in a unique temp DB on the destination filesystem."""
+    resolved = paths or ResearchPaths.default()
+    target_db = db_path or default_safe_rebuild_db_path(resolved)
+
+    if target_db.exists():
+        if not replace:
+            raise FileExistsError(
+                f"Target '{target_db}' already exists. Pass replace=True (or --replace) to overwrite after verification."
+            )
+        _verify_existing_warehouse_identity(target_db)
+
+    target_db.parent.mkdir(parents=True, exist_ok=True)
+    tmp_db = target_db.with_name(f".{target_db.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        res = ingest_collection(
+            collection_id=collection_id,
+            phase05_run_id=phase05_run_id,
+            phase06_run_id=phase06_run_id,
+            phase07_run_id=phase07_run_id,
+            phase08_run_id=phase08_run_id,
+            paths=resolved,
+            db_path=tmp_db,
+            verify_upstream_md5=verify_upstream_md5,
+        )
+        ver = verify_warehouse_collection(collection_id, db_path=tmp_db, paths=resolved)
+        os.replace(tmp_db, target_db)
+        return {**res, "db_path": str(target_db), "verification": ver}
+    except Exception:
+        _cleanup_sqlite_temp_files(tmp_db)
+        raise

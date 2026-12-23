@@ -187,9 +187,15 @@ def build_parser() -> argparse.ArgumentParser:
         p_in.add_argument("--phase08-run", default="phase08-dev-v2", help="Phase 08 run ID (or 'none')")
         p_in.add_argument("--db-path", default=None, help="Optional target SQLite database path")
         p_in.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
+        if wh_act == "rebuild":
+            p_in.add_argument("--replace", action="store_true", help="Explicitly replace existing verified warehouse after temp build succeeds")
     p_ver = wh_sub.add_parser("verify", help="Verify an ingested warehouse collection")
     p_ver.add_argument("--collection-id", default="dev-v1", help="Collection identifier")
     p_ver.add_argument("--db-path", default=None, help="Optional SQLite database path")
+    p_rec = wh_sub.add_parser("reconcile", help="Run Source vs SQL vs FastAPI reconciliation")
+    p_rec.add_argument("--collection-id", default="dev-v1", help="Collection identifier")
+    p_rec.add_argument("--db-path", default=None, help="Optional SQLite database path")
+    p_rec.add_argument("--out", default=None, help="Output CSV path for reconciliation table")
 
     return parser
 
@@ -357,14 +363,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "warehouse":
         from ml_engine.research.warehouse import (
             ingest_collection,
+            rebuild_warehouse_collection,
             verify_warehouse_collection,
         )
 
         paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
         db_p = Path(args.db_path) if args.db_path else None
-        if args.warehouse_action in ("ingest", "rebuild"):
-            if args.warehouse_action == "rebuild" and db_p is not None and db_p.exists():
-                db_p.unlink()
+        if args.warehouse_action == "ingest":
             p08_id = None if str(args.phase08_run).lower() == "none" else args.phase08_run
             res = ingest_collection(
                 collection_id=args.collection_id,
@@ -377,13 +382,37 @@ def main(argv: list[str] | None = None) -> int:
                 verify_upstream_md5=not args.skip_md5,
             )
             print(f"[WAREHOUSE-{res['status'].upper()}] {json.dumps(res)}")
-            if args.warehouse_action == "rebuild":
-                ver = verify_warehouse_collection(args.collection_id, db_path=db_p, paths=paths)
-                print(f"[WAREHOUSE-VERIFIED] {json.dumps(ver)}")
+            return 0
+        if args.warehouse_action == "rebuild":
+            p08_id = None if str(args.phase08_run).lower() == "none" else args.phase08_run
+            res = rebuild_warehouse_collection(
+                collection_id=args.collection_id,
+                phase05_run_id=args.phase05_run,
+                phase06_run_id=args.phase06_run,
+                phase07_run_id=args.phase07_run,
+                phase08_run_id=p08_id,
+                paths=paths,
+                db_path=db_p,
+                replace=bool(args.replace),
+                verify_upstream_md5=not args.skip_md5,
+            )
+            print(f"[WAREHOUSE-REBUILT] {json.dumps(res)}")
             return 0
         if args.warehouse_action == "verify":
             ver = verify_warehouse_collection(args.collection_id, db_path=db_p, paths=paths)
             print(f"[WAREHOUSE-VERIFIED] {json.dumps(ver)}")
+            return 0
+        if args.warehouse_action == "reconcile":
+            from ml_engine.research.reconcile import run_source_sql_api_reconciliation
+
+            out_p = Path(args.out) if args.out else None
+            rep = run_source_sql_api_reconciliation(
+                collection_id=args.collection_id,
+                db_path=db_p,
+                paths=paths,
+                out_csv=out_p,
+            )
+            print(f"[WAREHOUSE-RECONCILED] {json.dumps(rep)}")
             return 0
     parser.print_help()
     return 1
