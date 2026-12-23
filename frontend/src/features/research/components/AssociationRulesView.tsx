@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { RulesResponse } from "../../../shared/types/research";
 import { formatCount, formatDecimal, formatPercent, formatRatio } from "../utils/exportUtils";
 import { ExportBar } from "./ExportBar";
@@ -10,7 +10,11 @@ interface AssociationRulesViewProps {
   isFetching?: boolean;
 }
 
-type RuleSortKey = "median_val_lift" | "pooled_val_confidence" | "median_val_confidence" | "evaluable_val_folds";
+type RuleSortKey =
+  | "median_val_lift"
+  | "pooled_val_confidence"
+  | "median_val_confidence"
+  | "evaluable_val_folds";
 
 export const AssociationRulesView: React.FC<AssociationRulesViewProps> = ({
   collectionId,
@@ -22,6 +26,7 @@ export const AssociationRulesView: React.FC<AssociationRulesViewProps> = ({
   const [shortlistOnly, setShortlistOnly] = useState(false);
   const [sortBy, setSortBy] = useState<RuleSortKey>("median_val_lift");
   const [selectedPattern, setSelectedPattern] = useState<string | null>(null);
+  const [showExactCutPoints, setShowExactCutPoints] = useState<boolean>(false);
 
   const shortlistRanks = useMemo(() => {
     const map = new Map<string, number>();
@@ -45,22 +50,53 @@ export const AssociationRulesView: React.FC<AssociationRulesViewProps> = ({
     });
   }, [data.stability, search, shortlistOnly, shortlistRanks, sortBy]);
 
-  const activePatternId = selectedPattern ?? filteredRules[0]?.pattern_id ?? null;
+  useEffect(() => {
+    if (filteredRules.length === 0) {
+      setSelectedPattern(null);
+      return;
+    }
+    if (!selectedPattern || !filteredRules.some((r) => r.pattern_id === selectedPattern)) {
+      setSelectedPattern(filteredRules[0].pattern_id);
+    }
+  }, [filteredRules, selectedPattern, datasetId, collectionId]);
+
+  const activePatternId =
+    selectedPattern && filteredRules.some((r) => r.pattern_id === selectedPattern)
+      ? selectedPattern
+      : filteredRules[0]?.pattern_id ?? null;
+
+  const activeStabilityRow = useMemo(
+    () => filteredRules.find((r) => r.pattern_id === activePatternId) ?? null,
+    [filteredRules, activePatternId]
+  );
 
   const foldRowsForSelected = useMemo(() => {
     if (!activePatternId) return [];
-    return data.fold_evaluations.filter((r) => r.pattern_id === activePatternId);
+    return data.fold_evaluations
+      .filter((r) => r.pattern_id === activePatternId)
+      .sort((a, b) => a.fold - b.fold);
   }, [data.fold_evaluations, activePatternId]);
+
+  const discoveredFoldIds = useMemo(
+    () => foldRowsForSelected.map((r) => r.fold),
+    [foldRowsForSelected]
+  );
 
   return (
     <div className="space-y-5">
       {/* Explanation Banner */}
       <div className="rounded-xl border border-gray-800 bg-gray-900/70 p-4 text-xs text-gray-300 space-y-1">
         <p>
-          <strong className="text-white">How to read these rules:</strong> Antecedents are fold-local tertile bins (<code className="text-pink-300">LOW</code>, <code className="text-pink-300">MID</code>, <code className="text-pink-300">HIGH</code>) learned from training folds only. <strong>Confidence</strong> is the fraction of matching modules that are defective; <strong>Lift</strong> compares that confidence to the fold&apos;s baseline defect rate (Lift &gt; 1 indicates positive co-occurrence, not causation).
+          <strong className="text-white">How to read these rules:</strong> Antecedents are fold-local tertile bins (
+          <code className="text-pink-300">LOW</code>, <code className="text-pink-300">MID</code>,{" "}
+          <code className="text-pink-300">HIGH</code>) learned from training folds only. <strong>Confidence</strong> is
+          the fraction of matching modules that are defective; <strong>Lift</strong> compares that confidence to the
+          fold&apos;s baseline defect rate (Lift &gt; 1 indicates positive co-occurrence, not causation).
         </p>
         <p className="text-gray-400">
-          Patterns are development-selected. Undefined validation metrics (<code className="text-amber-300">Unavailable</code>) occur when zero validation rows match a pattern in a fold.
+          Patterns are development-selected and some legitimately appear in fewer than 10 folds. Undefined validation
+          metrics (<code className="text-amber-300">Unavailable</code>) occur when zero validation rows match a pattern
+          in a fold.
         </p>
       </div>
 
@@ -125,94 +161,149 @@ export const AssociationRulesView: React.FC<AssociationRulesViewProps> = ({
           />
         </div>
 
-        <div className="overflow-x-auto max-h-96">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead className="sticky top-0 bg-gray-900 text-gray-400 border-b border-gray-800">
-              <tr>
-                <th className="py-2 pr-2">Rank</th>
-                <th className="py-2 px-2">Antecedent Pattern</th>
-                <th className="py-2 px-2 text-right">Train / Non-Red. / Eval. Folds</th>
-                <th className="py-2 px-2 text-right">Val Matches (Pos / Total)</th>
-                <th className="py-2 px-2 text-right">Pooled Val Conf.</th>
-                <th className="py-2 px-2 text-right">Median Val Conf.</th>
-                <th className="py-2 pl-2 text-right">Median Val Lift</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-800/60 font-mono">
-              {filteredRules.map((r) => {
-                const rank = shortlistRanks.get(r.pattern_id);
-                const isSelected = r.pattern_id === activePatternId;
-                return (
-                  <tr
-                    key={r.pattern_id}
-                    onClick={() => setSelectedPattern(r.pattern_id)}
-                    className={`cursor-pointer ${
-                      isSelected ? "bg-pink-500/10" : "hover:bg-gray-800/40"
-                    }`}
-                  >
-                    <td className="py-2 pr-2">
-                      {rank !== undefined ? (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                          #{rank}
-                        </span>
-                      ) : (
-                        <span className="text-gray-500">—</span>
-                      )}
-                    </td>
-                    <td className="py-2 px-2 font-sans font-medium text-gray-100">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPattern(r.pattern_id)}
-                        className="text-left hover:text-pink-300 focus:outline-none focus:underline"
-                      >
-                        {r.pattern_id}
-                      </button>
-                    </td>
-                    <td className="py-2 px-2 text-right text-gray-300">
-                      {r.training_fold_count} / {r.non_redundant_folds} / {r.evaluable_val_folds}
-                    </td>
-                    <td className="py-2 px-2 text-right text-gray-200">
-                      {formatCount(r.sum_val_pos_matches)} / {formatCount(r.sum_val_matches)}
-                    </td>
-                    <td className="py-2 px-2 text-right text-emerald-300 font-semibold">
-                      {formatPercent(r.pooled_val_confidence, 2)}
-                    </td>
-                    <td className="py-2 px-2 text-right text-gray-200">
-                      {formatPercent(r.median_val_confidence, 2)}
-                    </td>
-                    <td className="py-2 pl-2 text-right text-pink-300">
-                      {r.median_val_lift !== null ? formatDecimal(r.median_val_lift, 3) : "Unavailable"}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        {filteredRules.length === 0 ? (
+          <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-6 text-center text-xs text-gray-400">
+            No association rules match the active filters.
+          </div>
+        ) : (
+          <div className="overflow-x-auto max-h-96">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="sticky top-0 bg-gray-900 text-gray-400 border-b border-gray-800">
+                <tr>
+                  <th className="py-2 pr-2">Rank</th>
+                  <th className="py-2 px-2">Antecedent Pattern</th>
+                  <th className="py-2 px-2 text-right">Train / Non-Red. / Eval. Folds</th>
+                  <th className="py-2 px-2 text-right">Val Matches (Pos / Total)</th>
+                  <th className="py-2 px-2 text-right">Pooled Val Conf.</th>
+                  <th className="py-2 px-2 text-right">Median Val Conf.</th>
+                  <th className="py-2 pl-2 text-right">Median Val Lift</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800/60 font-mono">
+                {filteredRules.map((r) => {
+                  const rank = shortlistRanks.get(r.pattern_id);
+                  const isSelected = r.pattern_id === activePatternId;
+                  return (
+                    <tr
+                      key={r.pattern_id}
+                      onClick={() => setSelectedPattern(r.pattern_id)}
+                      className={`cursor-pointer ${
+                        isSelected ? "bg-pink-500/10" : "hover:bg-gray-800/40"
+                      }`}
+                    >
+                      <td className="py-2 pr-2">
+                        {rank !== undefined ? (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                            #{rank}
+                          </span>
+                        ) : (
+                          <span className="text-gray-500">—</span>
+                        )}
+                      </td>
+                      <td className="py-2 px-2 font-sans font-medium text-gray-100">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPattern(r.pattern_id)}
+                          aria-pressed={isSelected}
+                          className="text-left hover:text-pink-300 focus:outline-none focus:underline"
+                        >
+                          {r.pattern_id}
+                        </button>
+                      </td>
+                      <td className="py-2 px-2 text-right text-gray-300">
+                        {r.training_fold_count} / {r.non_redundant_folds} / {r.evaluable_val_folds}
+                      </td>
+                      <td className="py-2 px-2 text-right text-gray-200">
+                        {formatCount(r.sum_val_pos_matches)} / {formatCount(r.sum_val_matches)}
+                      </td>
+                      <td className="py-2 px-2 text-right text-emerald-300 font-semibold">
+                        {formatPercent(r.pooled_val_confidence, 2)}
+                      </td>
+                      <td className="py-2 px-2 text-right text-gray-200">
+                        {formatPercent(r.median_val_confidence, 2)}
+                      </td>
+                      <td className="py-2 pl-2 text-right text-pink-300">
+                        {r.median_val_lift !== null ? formatDecimal(r.median_val_lift, 3) : "Unavailable"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
-      {/* Selected Rule Fold Evidence + Algorithm Parity & Runtime */}
+      {/* Selected Rule Complete Fold Evidence + Algorithm Parity & Runtime */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <section className="lg:col-span-7 rounded-2xl border border-gray-800 bg-gray-900/70 p-5 space-y-3">
-          <h3 className="text-sm font-bold text-white">
-            Fold-Level Train vs. Validation Evidence{activePatternId ? `: ${activePatternId}` : ""}
-          </h3>
-          {foldRowsForSelected.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                Fold-Level Train vs. Validation Evidence
+                {activePatternId ? `: ${activePatternId}` : ""}
+              </h3>
+              {activeStabilityRow && (
+                <p className="text-xs text-gray-400 mt-0.5 font-mono">
+                  Observed {foldRowsForSelected.length} / 10 folds (IDs:{" "}
+                  {discoveredFoldIds.length > 0 ? discoveredFoldIds.join(", ") : "none"}) ·{" "}
+                  {activeStabilityRow.non_redundant_folds} non-redundant ·{" "}
+                  {activeStabilityRow.evaluable_val_folds} evaluable
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowExactCutPoints((v) => !v)}
+                aria-pressed={showExactCutPoints}
+                className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-200 border border-gray-700"
+              >
+                {showExactCutPoints ? "Hide Cut Points" : "Show Cut Points (exact_rule_id)"}
+              </button>
+              {activePatternId && foldRowsForSelected.length > 0 && (
+                <ExportBar
+                  filenameBase={`${collectionId}_${datasetId}_rule_folds`}
+                  rows={foldRowsForSelected as unknown as Record<string, unknown>[]}
+                  metadata={{
+                    collection_id: collectionId,
+                    dataset_id: datasetId,
+                    stage: "phase06",
+                    protocol_id: "group_cv",
+                    units: "ratio_0_to_1, row_counts",
+                    aggregation: "per_fold",
+                    evidence_scope: data.evidence_scope,
+                    holdout_excluded: true,
+                    page_only: false,
+                    filters: { pattern_id: activePatternId },
+                  }}
+                  disabled={isFetching}
+                  label="Folds"
+                />
+              )}
+            </div>
+          </div>
+
+          {!activePatternId || foldRowsForSelected.length === 0 ? (
             <p className="text-xs text-gray-400">
-              No fold evaluations loaded in the current page for this pattern.
+              {filteredRules.length === 0
+                ? "Clear or adjust filters to inspect fold-level rule evidence."
+                : "No fold evaluations available for this pattern."}
             </p>
           ) : (
-            <div className="overflow-x-auto max-h-64">
-              <table className="w-full text-left text-xs border-collapse font-mono">
+            <div className="overflow-x-auto max-h-72">
+              <table className="w-full text-left text-xs border-collapse font-mono" aria-label="Rule fold evidence">
                 <thead className="text-gray-400 border-b border-gray-800 font-sans">
                   <tr>
                     <th className="py-1.5 px-2">Fold</th>
                     <th className="py-1.5 px-2 text-right">Train Supp.</th>
                     <th className="py-1.5 px-2 text-right">Train Conf.</th>
+                    <th className="py-1.5 px-2 text-right">Val Cov.</th>
                     <th className="py-1.5 px-2 text-right">Val Matches</th>
                     <th className="py-1.5 px-2 text-right">Val Conf.</th>
                     <th className="py-1.5 px-2 text-right">Val Lift</th>
                     <th className="py-1.5 px-2 text-right">Max Grp Share</th>
+                    {showExactCutPoints && <th className="py-1.5 px-2">Exact Cut Points</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/60">
@@ -222,10 +313,15 @@ export const AssociationRulesView: React.FC<AssociationRulesViewProps> = ({
                       <td className="py-1.5 px-2 text-right">{formatRatio(f.train_support, 4)}</td>
                       <td className="py-1.5 px-2 text-right">{formatPercent(f.train_confidence, 2)}</td>
                       <td className="py-1.5 px-2 text-right">
+                        {f.val_coverage !== null ? formatPercent(f.val_coverage, 2) : "Unavailable"}
+                      </td>
+                      <td className="py-1.5 px-2 text-right">
                         {f.val_count_x_pos} / {f.val_count_x}
                       </td>
                       <td className="py-1.5 px-2 text-right text-emerald-300">
-                        {f.val_confidence !== null ? formatPercent(f.val_confidence, 2) : f.val_undefined_reason ?? "Unavailable"}
+                        {f.val_confidence !== null
+                          ? formatPercent(f.val_confidence, 2)
+                          : f.val_undefined_reason ?? "Unavailable"}
                       </td>
                       <td className="py-1.5 px-2 text-right">
                         {f.val_lift !== null ? formatDecimal(f.val_lift, 3) : "Unavailable"}
@@ -233,6 +329,9 @@ export const AssociationRulesView: React.FC<AssociationRulesViewProps> = ({
                       <td className="py-1.5 px-2 text-right">
                         {formatPercent(f.val_largest_group_frac, 1)}
                       </td>
+                      {showExactCutPoints && (
+                        <td className="py-1.5 px-2 text-[11px] text-gray-300">{f.exact_rule_id}</td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -245,7 +344,7 @@ export const AssociationRulesView: React.FC<AssociationRulesViewProps> = ({
           <h3 className="text-sm font-bold text-white">
             Apriori vs. FP-Growth Itemset Parity &amp; Runtime
           </h3>
-          <div className="overflow-x-auto max-h-64">
+          <div className="overflow-x-auto max-h-72">
             <table className="w-full text-left text-xs border-collapse font-mono">
               <thead className="text-gray-400 border-b border-gray-800 font-sans">
                 <tr>

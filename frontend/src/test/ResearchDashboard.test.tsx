@@ -2,13 +2,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../app/App";
+import { AssociationRulesView } from "../features/research/components/AssociationRulesView";
 import { DataQualityView } from "../features/research/components/DataQualityView";
 import { EffortView } from "../features/research/components/EffortView";
 import { ExplanationsView } from "../features/research/components/ExplanationsView";
 import { ClusteringView } from "../features/research/components/ClusteringView";
 import {
+  buildEffortConclusion,
   buildResearchCsv,
   buildResearchJson,
+  computeExactRandom20Pct,
   formatCount,
   formatPercent,
   formatRatio,
@@ -19,6 +22,7 @@ import {
   EffortResponse,
   ExplanationsResponse,
   ProvenanceResponse,
+  RulesResponse,
 } from "../shared/types/research";
 
 afterEach(() => {
@@ -126,6 +130,197 @@ describe("Research API boundary & error handling", () => {
     expect(String(fetchSpy.mock.calls[1][0])).toContain("limit=500");
     expect(String(fetchSpy.mock.calls[1][0])).toContain("offset=200");
   });
+
+  it("rejects mismatched collection_id, mismatched dataset_id, and pooled_recall > 1.0", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          collection_id: "wrong-col",
+          evidence_scope: "development_only",
+          units: {},
+          summaries: [],
+          fold_results: [],
+          curves: [],
+          random_fold_details: [],
+        }),
+        { status: 200 }
+      )
+    );
+    await expect(researchApi.getEffort("dev-v1", "kc1")).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          collection_id: "dev-v1",
+          evidence_scope: "development_only",
+          units: {},
+          summaries: [
+            {
+              collection_id: "dev-v1",
+              run_id: "r1",
+              dataset_id: "jm1",
+              policy: "rf_score_per_loc",
+              fold_recall_mean: 0.3,
+              fold_recall_std: 0.1,
+              pooled_recall_at_20pct_loc: 0.3,
+              pooled_modules_reviewed: 10,
+              pooled_eligible_modules: 100,
+              pooled_spent_loc: 100,
+              pooled_eligible_loc: 500,
+              pooled_found_defective: 5,
+              pooled_eligible_defective: 20,
+            },
+          ],
+          fold_results: [],
+          curves: [],
+          random_fold_details: [],
+        }),
+        { status: 200 }
+      )
+    );
+    await expect(researchApi.getEffort("dev-v1", "kc1")).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          collection_id: "dev-v1",
+          evidence_scope: "development_only",
+          units: {},
+          summaries: [
+            {
+              collection_id: "dev-v1",
+              run_id: "r1",
+              dataset_id: "kc1",
+              policy: "rf_score_per_loc",
+              fold_recall_mean: 0.3,
+              fold_recall_std: 0.1,
+              pooled_recall_at_20pct_loc: 1.5,
+              pooled_modules_reviewed: 10,
+              pooled_eligible_modules: 100,
+              pooled_spent_loc: 100,
+              pooled_eligible_loc: 500,
+              pooled_found_defective: 5,
+              pooled_eligible_defective: 20,
+            },
+          ],
+          fold_results: [],
+          curves: [],
+          random_fold_details: [],
+        }),
+        { status: 200 }
+      )
+    );
+    await expect(researchApi.getEffort("dev-v1", "kc1")).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+  });
+
+  it("collects all rule pages past 500 and detects mid-page failure then retry", async () => {
+    const makeRow = (i: number) => ({
+      collection_id: "dev-v1",
+      run_id: "phase06-dev",
+      dataset_id: "jm1",
+      fold: i % 10,
+      pattern_id: "ev(g)=HIGH & loc=HIGH & v(g)=HIGH => defects=1",
+      exact_rule_id: `rule_${i}`,
+      antecedent_size: 3,
+      is_redundant: false,
+      train_n: 7800,
+      train_positives: 1500,
+      train_count_x: 1000,
+      train_count_x_pos: 380,
+      train_coverage: 0.128,
+      train_support: 0.048,
+      train_confidence: 0.38,
+      train_lift: 1.9,
+      train_conf_gain: 0.18,
+      train_covered_groups: 900,
+      train_largest_group_frac: 0.01,
+      val_n: 870,
+      val_positives: 168,
+      val_count_x: 149,
+      val_count_x_pos: 57,
+      val_coverage: 0.17,
+      val_support: 0.065,
+      val_confidence: 0.382,
+      val_lift: 1.98,
+      val_conf_gain: 0.19,
+      val_covered_groups: 130,
+      val_largest_group_frac: 0.02,
+      val_undefined_reason: null,
+    });
+    const page1 = Array.from({ length: 500 }, (_, i) => makeRow(i));
+    const page2 = Array.from({ length: 10 }, (_, i) => makeRow(500 + i));
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            collection_id: "dev-v1",
+            evidence_scope: "development_only",
+            shortlist: [],
+            stability: [],
+            itemset_parity: [],
+            runtime_summary: [],
+            fold_evaluations_total: 510,
+            fold_evaluations_limit: 500,
+            fold_evaluations_offset: 0,
+            fold_evaluations: page1,
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Temporary error" }), { status: 503 }));
+
+    await expect(researchApi.getAllRulesForDataset("dev-v1", "jm1")).rejects.toMatchObject({
+      code: "WAREHOUSE_UNAVAILABLE",
+    });
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            collection_id: "dev-v1",
+            evidence_scope: "development_only",
+            shortlist: [],
+            stability: [],
+            itemset_parity: [],
+            runtime_summary: [],
+            fold_evaluations_total: 510,
+            fold_evaluations_limit: 500,
+            fold_evaluations_offset: 0,
+            fold_evaluations: page1,
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            collection_id: "dev-v1",
+            evidence_scope: "development_only",
+            shortlist: [],
+            stability: [],
+            itemset_parity: [],
+            runtime_summary: [],
+            fold_evaluations_total: 510,
+            fold_evaluations_limit: 500,
+            fold_evaluations_offset: 500,
+            fold_evaluations: page2,
+          }),
+          { status: 200 }
+        )
+      );
+
+    const full = await researchApi.getAllRulesForDataset("dev-v1", "jm1");
+    expect(full.fold_evaluations).toHaveLength(510);
+    expect(full.fold_evaluations_total).toBe(510);
+  });
 });
 
 describe("Zero vs null formatting and CSV/JSON exports", () => {
@@ -167,6 +362,67 @@ describe("Zero vs null formatting and CSV/JSON exports", () => {
     expect(parsed.metadata.page_only).toBe(true);
     expect(parsed.rows[0].note).toBeNull();
     expect(parsed.rows[1].score).toBe(0);
+  });
+
+  it("computes exact random expectation across 10 folds, rejects incomplete folds, and derives dynamic effort conclusions", () => {
+    const tenFolds = Array.from({ length: 10 }, (_, fold) => ({
+      collection_id: "dev-v1",
+      run_id: "phase07-dev-v2",
+      dataset_id: "kc1",
+      fold,
+      loc_fraction: 0.2,
+      n_permutations: 1000,
+      eligible_defective_modules: 26,
+      perm_found_sum: 5141.9,
+      fold_mean_recall: 0.19701,
+      empirical_min_recall: 0.1,
+      empirical_max_recall: 0.3,
+    }));
+    const ok = computeExactRandom20Pct(tenFolds, 10);
+    expect(ok.expectedFound).toBeCloseTo(51.419, 6);
+    expect(ok.permutationsPerFold).toBe(1000);
+    expect(ok.errorReason).toBeNull();
+
+    const incomplete = computeExactRandom20Pct(tenFolds.slice(0, 9), 10);
+    expect(incomplete.expectedFound).toBeNull();
+    expect(incomplete.errorReason).toContain("Incomplete random folds");
+
+    const reversedSummaries = [
+      {
+        collection_id: "dev-v1",
+        run_id: "r",
+        dataset_id: "kc1",
+        policy: "rf_score_per_loc",
+        fold_recall_mean: 0.25,
+        fold_recall_std: 0.05,
+        pooled_recall_at_20pct_loc: 0.25,
+        pooled_modules_reviewed: 400,
+        pooled_eligible_modules: 1687,
+        pooled_spent_loc: 6679.1,
+        pooled_eligible_loc: 34456.1,
+        pooled_found_defective: 65,
+        pooled_eligible_defective: 261,
+      },
+      {
+        collection_id: "dev-v1",
+        run_id: "r",
+        dataset_id: "kc1",
+        policy: "smallest_first",
+        fold_recall_mean: 0.4,
+        fold_recall_std: 0.05,
+        pooled_recall_at_20pct_loc: 0.4,
+        pooled_modules_reviewed: 900,
+        pooled_eligible_modules: 1687,
+        pooled_spent_loc: 6800,
+        pooled_eligible_loc: 34456.1,
+        pooled_found_defective: 104,
+        pooled_eligible_defective: 261,
+      },
+    ];
+    const msg = buildEffortConclusion("kc1", reversedSummaries, 51.419);
+    expect(msg).toContain("KC1 trade-off");
+    expect(msg).toContain("104/261");
+    expect(msg).toContain("65/261");
   });
 });
 
@@ -229,21 +485,19 @@ describe("Research views & Fixture Demo separation", () => {
           null_reason: null,
         },
       ],
-      random_fold_details: [
-        {
-          collection_id: "dev-v1",
-          run_id: "phase07-dev-v2",
-          dataset_id: "kc1",
-          fold: 0,
-          loc_fraction: 0.2,
-          n_permutations: 1000,
-          eligible_defective_modules: 261,
-          perm_found_sum: 51419,
-          fold_mean_recall: 0.19701,
-          empirical_min_recall: 0.1,
-          empirical_max_recall: 0.3,
-        },
-      ],
+      random_fold_details: Array.from({ length: 10 }, (_, fold) => ({
+        collection_id: "dev-v1",
+        run_id: "phase07-dev-v2",
+        dataset_id: "kc1",
+        fold,
+        loc_fraction: 0.2,
+        n_permutations: 1000,
+        eligible_defective_modules: 26,
+        perm_found_sum: 5141.9,
+        fold_mean_recall: 0.19701,
+        empirical_min_recall: 0.1,
+        empirical_max_recall: 0.3,
+      })),
     };
     const html = renderToStaticMarkup(
       <EffortView collectionId="dev-v1" datasetId="kc1" data={effortData} />
@@ -252,6 +506,84 @@ describe("Research views & Fixture Demo separation", () => {
     expect(html).toContain("482 / 1,687");
     expect(html).toContain("51.419 / 261");
     expect(html).toContain("Stop-before-overflow rule");
+  });
+
+  it("renders complete 10-fold rule detail and observed fold counts in AssociationRulesView", () => {
+    const rulesData: RulesResponse = {
+      collection_id: "dev-v1",
+      evidence_scope: "development_only",
+      shortlist: [
+        {
+          dataset_id: "kc1",
+          shortlist_rank: 1,
+          pattern_id: "ev(g)=HIGH & loc=HIGH => defects=1",
+          details: {},
+        },
+      ],
+      stability: [
+        {
+          collection_id: "dev-v1",
+          run_id: "phase06-dev",
+          dataset_id: "kc1",
+          pattern_id: "ev(g)=HIGH & loc=HIGH => defects=1",
+          antecedent_size: 2,
+          training_fold_count: 10,
+          evaluable_val_folds: 10,
+          non_redundant_folds: 10,
+          median_val_confidence: 0.4107,
+          median_val_lift: 2.5,
+          sum_val_matches: 216,
+          sum_val_pos_matches: 81,
+          pooled_val_confidence: 81 / 216,
+        },
+      ],
+      itemset_parity: [],
+      runtime_summary: [],
+      fold_evaluations_total: 10,
+      fold_evaluations_limit: 10,
+      fold_evaluations_offset: 0,
+      fold_evaluations: Array.from({ length: 10 }, (_, fold) => ({
+        collection_id: "dev-v1",
+        run_id: "phase06-dev",
+        dataset_id: "kc1",
+        fold,
+        pattern_id: "ev(g)=HIGH & loc=HIGH => defects=1",
+        exact_rule_id: `ev(g):HIGH(1.0,+inf) & loc:HIGH(18.0,+inf) #${fold}`,
+        antecedent_size: 2,
+        is_redundant: false,
+        train_n: 1517,
+        train_positives: 234,
+        train_count_x: 200,
+        train_count_x_pos: 75,
+        train_coverage: 0.13,
+        train_support: 0.049,
+        train_confidence: 0.375,
+        train_lift: 2.4,
+        train_conf_gain: 0.22,
+        train_covered_groups: 190,
+        train_largest_group_frac: 0.025,
+        val_n: 170,
+        val_positives: 27,
+        val_count_x: fold === 0 ? 13 : 22,
+        val_count_x_pos: fold === 0 ? 6 : 8,
+        val_coverage: 0.1,
+        val_support: 0.04,
+        val_confidence: 0.4,
+        val_lift: 2.5,
+        val_conf_gain: 0.24,
+        val_covered_groups: 15,
+        val_largest_group_frac: 0.05,
+        val_undefined_reason: null,
+      })),
+    };
+    const html = renderToStaticMarkup(
+      <AssociationRulesView collectionId="dev-v1" datasetId="kc1" data={rulesData} />
+    );
+    expect(html).toContain("Observed 10 / 10 folds");
+    expect(html).toContain("81 / 216");
+    expect(html).toContain("37.50%");
+    expect(html).toContain("41.07%");
+    expect(html).toContain("Show Cut Points (exact_rule_id)");
   });
 
   it("renders unavailable audit cells without converting null to zero and handles absent clustering/SHAP", () => {

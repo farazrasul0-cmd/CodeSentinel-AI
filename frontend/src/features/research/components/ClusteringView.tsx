@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import {
   CartesianGrid,
   ResponsiveContainer,
@@ -35,6 +35,10 @@ export const ClusteringView: React.FC<ClusteringViewProps> = ({
   const [colorBy, setColorBy] = useState<"kmeans" | "dbscan">("kmeans");
   const pageLimit = 200;
 
+  useEffect(() => {
+    setPageOffset(0);
+  }, [collectionId, datasetId]);
+
   const pagedQuery = useQuery({
     queryKey: [
       "research",
@@ -57,6 +61,7 @@ export const ClusteringView: React.FC<ClusteringViewProps> = ({
         signal
       ),
     enabled: Boolean(data.available && showPcaAndMemberships),
+    retry: false,
   });
 
   const pcaByCluster = useMemo(() => {
@@ -352,13 +357,24 @@ export const ClusteringView: React.FC<ClusteringViewProps> = ({
                     page_only: true,
                     filters: { offset: pageOffset, limit: pageLimit },
                   }}
-                  disabled={pagedQuery.isFetching}
+                  disabled={pagedQuery.isFetching || pagedQuery.isError}
                 />
               </div>
             </div>
 
             {pagedQuery.isLoading ? (
               <div className="text-xs text-gray-400 py-8 text-center">Loading PCA coordinates…</div>
+            ) : pagedQuery.isError ? (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-center justify-between" role="alert">
+                <span>Failed to load paged PCA coordinates and cluster memberships.</span>
+                <button
+                  type="button"
+                  onClick={() => void pagedQuery.refetch()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-white"
+                >
+                  <RefreshCw className="w-3 h-3" /> Retry
+                </button>
+              </div>
             ) : (
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">

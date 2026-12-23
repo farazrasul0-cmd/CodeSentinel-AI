@@ -8,6 +8,7 @@ import {
   ModelFoldsResponse,
   OofPredictionsResponse,
   ProvenanceResponse,
+  RuleFoldEvaluationRow,
   RulesResponse,
 } from "../types/research";
 
@@ -41,11 +42,86 @@ function assertDevelopmentScope(payload: Record<string, unknown>, context: strin
   }
 }
 
-function assertFiniteNumber(value: unknown, fieldName: string): void {
+function assertCollectionMatch(
+  payload: Record<string, unknown>,
+  expectedCollectionId: string,
+  context: string
+): void {
+  if (payload.collection_id !== expectedCollectionId) {
+    throw new ResearchApiError(
+      "VALIDATION_ERROR",
+      `${context}: expected collection_id='${expectedCollectionId}', got '${String(payload.collection_id)}'`
+    );
+  }
+}
+
+function assertDatasetRowsMatch(
+  rows: Array<{ dataset_id?: unknown }>,
+  expectedDatasetId: string,
+  context: string
+): void {
+  for (const row of rows) {
+    if (row.dataset_id !== expectedDatasetId) {
+      throw new ResearchApiError(
+        "VALIDATION_ERROR",
+        `${context}: expected dataset_id='${expectedDatasetId}', got '${String(row.dataset_id)}'`
+      );
+    }
+  }
+}
+
+function assertFiniteNumber(value: unknown, fieldName: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new ResearchApiError(
       "VALIDATION_ERROR",
       `Expected finite number for '${fieldName}', got '${String(value)}'`
+    );
+  }
+  return value;
+}
+
+function assertBoundedNumber(
+  value: unknown,
+  min: number,
+  max: number,
+  fieldName: string
+): number {
+  const num = assertFiniteNumber(value, fieldName);
+  if (num < min || num > max) {
+    throw new ResearchApiError(
+      "VALIDATION_ERROR",
+      `Expected '${fieldName}' within [${min}, ${max}], got ${num}`
+    );
+  }
+  return num;
+}
+
+function assertPageMeta(
+  total: unknown,
+  limit: unknown,
+  offset: unknown,
+  returnedCount: number,
+  context: string
+): void {
+  const t = assertFiniteNumber(total, `${context}.total`);
+  const l = assertFiniteNumber(limit, `${context}.limit`);
+  const o = assertFiniteNumber(offset, `${context}.offset`);
+  if (t < 0 || l < 1 || o < 0) {
+    throw new ResearchApiError(
+      "VALIDATION_ERROR",
+      `${context}: invalid pagination metadata total=${t}, limit=${l}, offset=${o}`
+    );
+  }
+  if (returnedCount > l) {
+    throw new ResearchApiError(
+      "VALIDATION_ERROR",
+      `${context}: returned ${returnedCount} rows exceeding limit=${l}`
+    );
+  }
+  if (returnedCount > 0 && o + returnedCount > t) {
+    throw new ResearchApiError(
+      "VALIDATION_ERROR",
+      `${context}: offset=${o} + count=${returnedCount} exceeds total=${t}`
     );
   }
 }
@@ -121,9 +197,18 @@ export const researchApi = {
       `${BASE}/collections/${encodeURIComponent(collectionId)}/provenance`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "provenance");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "provenance");
+    assertDevelopmentScope(rec, "provenance");
     if (data.holdout_excluded !== true) {
       throw new ResearchApiError("VALIDATION_ERROR", "Provenance must have holdout_excluded=true");
+    }
+    for (const ds of data.datasets) {
+      assertFiniteNumber(ds.dev_row_count, "dev_row_count");
+      assertFiniteNumber(ds.dev_positive_count, "dev_positive_count");
+      if (ds.dev_positive_count < 0 || ds.dev_positive_count > ds.dev_row_count) {
+        throw new ResearchApiError("VALIDATION_ERROR", `Invalid dev_positive_count for ${ds.dataset_id}`);
+      }
     }
     return data;
   },
@@ -138,11 +223,25 @@ export const researchApi = {
       `${BASE}/collections/${encodeURIComponent(collectionId)}/effort?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "effort");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "effort");
+    assertDevelopmentScope(rec, "effort");
+    assertDatasetRowsMatch(data.summaries, datasetId, "effort.summaries");
+    assertDatasetRowsMatch(data.fold_results, datasetId, "effort.fold_results");
+    assertDatasetRowsMatch(data.curves, datasetId, "effort.curves");
+    assertDatasetRowsMatch(data.random_fold_details, datasetId, "effort.random_fold_details");
     for (const row of data.summaries) {
-      assertFiniteNumber(row.pooled_recall_at_20pct_loc, "pooled_recall_at_20pct_loc");
+      assertBoundedNumber(row.pooled_recall_at_20pct_loc, 0, 1, "pooled_recall_at_20pct_loc");
+      assertBoundedNumber(row.fold_recall_mean, 0, 1, "fold_recall_mean");
+      assertFiniteNumber(row.fold_recall_std, "fold_recall_std");
       assertFiniteNumber(row.pooled_found_defective, "pooled_found_defective");
       assertFiniteNumber(row.pooled_eligible_defective, "pooled_eligible_defective");
+      if (row.pooled_found_defective < 0 || row.pooled_found_defective > row.pooled_eligible_defective + 1e-6) {
+        throw new ResearchApiError(
+          "VALIDATION_ERROR",
+          `effort.summaries: pooled_found_defective (${row.pooled_found_defective}) exceeds eligible (${row.pooled_eligible_defective})`
+        );
+      }
     }
     return data;
   },
@@ -158,10 +257,20 @@ export const researchApi = {
       `${BASE}/collections/${encodeURIComponent(collectionId)}/models/comparison?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "models/comparison");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "models/comparison");
+    assertDevelopmentScope(rec, "models/comparison");
+    assertDatasetRowsMatch(data.summaries, datasetId, "models/comparison.summaries");
     for (const s of data.summaries) {
-      assertFiniteNumber(s.average_precision_mean, "average_precision_mean");
-      assertFiniteNumber(s.pooled_recall, "pooled_recall");
+      if (s.protocol_id !== protocolId) {
+        throw new ResearchApiError(
+          "VALIDATION_ERROR",
+          `models/comparison: expected protocol_id='${protocolId}', got '${s.protocol_id}'`
+        );
+      }
+      assertBoundedNumber(s.average_precision_mean, 0, 1, "average_precision_mean");
+      assertBoundedNumber(s.pooled_recall, 0, 1, "pooled_recall");
+      assertBoundedNumber(s.mcc_mean, -1, 1, "mcc_mean");
     }
     return data;
   },
@@ -175,18 +284,28 @@ export const researchApi = {
     offset = 0,
     signal?: AbortSignal
   ): Promise<ModelFoldsResponse> {
+    const safeLimit = Math.min(Math.max(1, limit), 500);
     const params = new URLSearchParams({
       dataset_id: datasetId,
       protocol_id: protocolId,
       model_id: modelId,
-      limit: String(limit),
+      limit: String(safeLimit),
       offset: String(offset),
     });
     const data = await fetchResearchJson<ModelFoldsResponse>(
       `${BASE}/collections/${encodeURIComponent(collectionId)}/models/folds?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "models/folds");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "models/folds");
+    assertDevelopmentScope(rec, "models/folds");
+    assertPageMeta(data.total, data.limit, data.offset, data.folds.length, "models/folds");
+    assertDatasetRowsMatch(data.folds, datasetId, "models/folds");
+    for (const f of data.folds) {
+      if (f.protocol_id !== protocolId || f.model_id !== modelId) {
+        throw new ResearchApiError("VALIDATION_ERROR", "models/folds: fold row protocol/model mismatch");
+      }
+    }
     return data;
   },
 
@@ -208,7 +327,10 @@ export const researchApi = {
       `${BASE}/collections/${encodeURIComponent(collectionId)}/models/curves?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "models/curves");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "models/curves");
+    assertDevelopmentScope(rec, "models/curves");
+    assertDatasetRowsMatch(data.points, datasetId, "models/curves");
     return data;
   },
 
@@ -235,32 +357,138 @@ export const researchApi = {
       `${BASE}/collections/${encodeURIComponent(collectionId)}/models/oof?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "models/oof");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "models/oof");
+    assertDevelopmentScope(rec, "models/oof");
+    assertPageMeta(data.total, data.limit, data.offset, data.predictions.length, "models/oof");
+    assertDatasetRowsMatch(data.predictions, datasetId, "models/oof");
+    for (const p of data.predictions) {
+      if (p.protocol_id !== protocolId || p.model_id !== modelId || p.fold !== fold) {
+        throw new ResearchApiError("VALIDATION_ERROR", "models/oof: prediction metadata mismatch");
+      }
+      assertFiniteNumber(p.positive_score, "positive_score");
+    }
     return data;
   },
 
   async getRules(
     collectionId: string,
     datasetId: string,
-    fold?: number,
-    limit = 100,
-    offset = 0,
+    options: { patternId?: string; fold?: number; limit?: number; offset?: number } = {},
     signal?: AbortSignal
   ): Promise<RulesResponse> {
+    const safeLimit = Math.min(Math.max(1, options.limit ?? 100), 500);
+    const safeOffset = Math.max(0, options.offset ?? 0);
     const params = new URLSearchParams({
       dataset_id: datasetId,
-      limit: String(Math.min(Math.max(1, limit), 500)),
-      offset: String(Math.max(0, offset)),
+      limit: String(safeLimit),
+      offset: String(safeOffset),
     });
-    if (fold !== undefined) {
-      params.set("fold", String(fold));
+    if (options.patternId !== undefined) {
+      params.set("pattern_id", options.patternId);
+    }
+    if (options.fold !== undefined) {
+      params.set("fold", String(options.fold));
     }
     const data = await fetchResearchJson<RulesResponse>(
       `${BASE}/collections/${encodeURIComponent(collectionId)}/rules?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "rules");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "rules");
+    assertDevelopmentScope(rec, "rules");
+    assertPageMeta(
+      data.fold_evaluations_total,
+      data.fold_evaluations_limit,
+      data.fold_evaluations_offset,
+      data.fold_evaluations.length,
+      "rules.fold_evaluations"
+    );
+    assertDatasetRowsMatch(data.stability, datasetId, "rules.stability");
+    assertDatasetRowsMatch(data.shortlist, datasetId, "rules.shortlist");
+    assertDatasetRowsMatch(data.itemset_parity, datasetId, "rules.itemset_parity");
+    assertDatasetRowsMatch(data.runtime_summary, datasetId, "rules.runtime_summary");
+    assertDatasetRowsMatch(data.fold_evaluations, datasetId, "rules.fold_evaluations");
     return data;
+  },
+
+  async getAllRulesForDataset(
+    collectionId: string,
+    datasetId: string,
+    signal?: AbortSignal
+  ): Promise<RulesResponse> {
+    const pageLimit = 500;
+    const first = await researchApi.getRules(
+      collectionId,
+      datasetId,
+      { limit: pageLimit, offset: 0 },
+      signal
+    );
+    const expectedTotal = first.fold_evaluations_total;
+    const allEvaluations: RuleFoldEvaluationRow[] = [];
+    const seenKeys = new Set<string>();
+
+    const appendPage = (page: RulesResponse) => {
+      if (page.fold_evaluations_total !== expectedTotal) {
+        throw new ResearchApiError(
+          "VALIDATION_ERROR",
+          `rules: fold_evaluations_total changed across pages (${expectedTotal} vs ${page.fold_evaluations_total})`
+        );
+      }
+      for (const row of page.fold_evaluations) {
+        const key = `${row.dataset_id}::${row.fold}::${row.pattern_id}::${row.exact_rule_id}`;
+        if (seenKeys.has(key)) {
+          throw new ResearchApiError("VALIDATION_ERROR", `rules: duplicate fold evaluation key ${key}`);
+        }
+        seenKeys.add(key);
+        allEvaluations.push({ ...row });
+      }
+    };
+
+    appendPage(first);
+    let offset = first.fold_evaluations.length;
+    while (offset < expectedTotal) {
+      const next = await researchApi.getRules(
+        collectionId,
+        datasetId,
+        { limit: pageLimit, offset },
+        signal
+      );
+      if (next.fold_evaluations_offset !== offset) {
+        throw new ResearchApiError(
+          "VALIDATION_ERROR",
+          `rules: expected offset=${offset}, got ${next.fold_evaluations_offset}`
+        );
+      }
+      if (next.fold_evaluations.length === 0) {
+        throw new ResearchApiError(
+          "VALIDATION_ERROR",
+          `rules: stalled pagination at offset=${offset} of total=${expectedTotal}`
+        );
+      }
+      appendPage(next);
+      offset += next.fold_evaluations.length;
+    }
+
+    if (allEvaluations.length !== expectedTotal) {
+      throw new ResearchApiError(
+        "VALIDATION_ERROR",
+        `rules: truncated fold_evaluations (${allEvaluations.length} of ${expectedTotal})`
+      );
+    }
+
+    return {
+      collection_id: first.collection_id,
+      evidence_scope: first.evidence_scope,
+      shortlist: first.shortlist.map((s) => ({ ...s, details: { ...s.details } })),
+      stability: first.stability.map((s) => ({ ...s })),
+      itemset_parity: first.itemset_parity.map((p) => ({ ...p })),
+      runtime_summary: first.runtime_summary.map((r) => ({ ...r })),
+      fold_evaluations_total: expectedTotal,
+      fold_evaluations_limit: expectedTotal,
+      fold_evaluations_offset: 0,
+      fold_evaluations: allEvaluations,
+    };
   },
 
   async getExplanations(
@@ -273,7 +501,17 @@ export const researchApi = {
       `${BASE}/collections/${encodeURIComponent(collectionId)}/explanations?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "explanations");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "explanations");
+    assertDevelopmentScope(rec, "explanations");
+    assertDatasetRowsMatch(data.global_importance, datasetId, "explanations.global_importance");
+    assertDatasetRowsMatch(data.fold_importance, datasetId, "explanations.fold_importance");
+    assertDatasetRowsMatch(data.local_examples, datasetId, "explanations.local_examples");
+    for (const ex of data.local_examples) {
+      assertFiniteNumber(ex.rf_score, "rf_score");
+      assertFiniteNumber(ex.base_value, "base_value");
+      assertFiniteNumber(ex.shap_sum, "shap_sum");
+    }
     return data;
   },
 
@@ -288,18 +526,38 @@ export const researchApi = {
     } = {},
     signal?: AbortSignal
   ): Promise<ClustersResponse> {
+    const safeLimit = Math.min(Math.max(1, options.limit ?? 200), 500);
+    const safeOffset = Math.max(0, options.offset ?? 0);
     const params = new URLSearchParams({
       dataset_id: datasetId,
       include_pca: String(Boolean(options.includePca)),
       include_memberships: String(Boolean(options.includeMemberships)),
-      limit: String(Math.min(Math.max(1, options.limit ?? 200), 500)),
-      offset: String(Math.max(0, options.offset ?? 0)),
+      limit: String(safeLimit),
+      offset: String(safeOffset),
     });
     const data = await fetchResearchJson<ClustersResponse>(
       `${BASE}/collections/${encodeURIComponent(collectionId)}/clusters?${params.toString()}`,
       signal
     );
-    assertDevelopmentScope(data as unknown as Record<string, unknown>, "clusters");
+    const rec = data as unknown as Record<string, unknown>;
+    assertCollectionMatch(rec, collectionId, "clusters");
+    assertDevelopmentScope(rec, "clusters");
+    if (data.available) {
+      assertDatasetRowsMatch(data.kmeans_by_k, datasetId, "clusters.kmeans_by_k");
+      assertDatasetRowsMatch(data.dbscan_grid, datasetId, "clusters.dbscan_grid");
+      assertDatasetRowsMatch(data.profiles, datasetId, "clusters.profiles");
+      assertDatasetRowsMatch(data.pca_coords, datasetId, "clusters.pca_coords");
+      assertDatasetRowsMatch(data.memberships, datasetId, "clusters.memberships");
+      if (options.includeMemberships) {
+        assertPageMeta(
+          data.membership_total,
+          safeLimit,
+          safeOffset,
+          data.memberships.length,
+          "clusters.memberships"
+        );
+      }
+    }
     return data;
   },
 };

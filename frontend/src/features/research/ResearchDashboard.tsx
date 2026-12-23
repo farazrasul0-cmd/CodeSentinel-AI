@@ -96,10 +96,15 @@ export const ResearchDashboard: React.FC = () => {
   });
 
   const rulesQuery = useQuery({
-    queryKey: ["research", "rules", effectiveCollectionId, effectiveDatasetId],
+    queryKey: ["research", "rules-complete", effectiveCollectionId, effectiveDatasetId],
     queryFn: ({ signal }) =>
-      researchApi.getRules(effectiveCollectionId, effectiveDatasetId, undefined, 200, 0, signal),
-    enabled: Boolean(effectiveCollectionId && effectiveDatasetId && activeSection === "rules"),
+      researchApi.getAllRulesForDataset(effectiveCollectionId, effectiveDatasetId, signal),
+    enabled: Boolean(
+      effectiveCollectionId &&
+        effectiveDatasetId &&
+        !provenanceQuery.isError &&
+        activeSection === "rules"
+    ),
     retry: false,
   });
 
@@ -184,8 +189,8 @@ export const ResearchDashboard: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-4">
-      {/* Compact Header Bar — keeps main comparison legible at 1366x768 */}
-      <section className="rounded-2xl border border-gray-800 bg-gray-900/80 p-4 space-y-3">
+      {/* Compact Sticky Header Bar — keeps project & evidence status visible while scrolling on desktop */}
+      <section className="sm:sticky sm:top-16 z-30 rounded-2xl border border-gray-800 bg-gray-900/95 backdrop-blur-md p-4 space-y-3 shadow-lg">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
@@ -271,7 +276,12 @@ export const ResearchDashboard: React.FC = () => {
         </nav>
       </section>
 
-      {/* Active Section Content */}
+      {/* Guard against unverified project when provenance fails */}
+      {provenanceQuery.isError ? (
+        renderErrorState(provenanceQuery.error, () => void provenanceQuery.refetch())
+      ) : (
+        <>
+          {/* Active Section Content */}
       {activeSection === "effort" && (
         effortQuery.isLoading ? (
           <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-xs text-gray-300" role="status">
@@ -294,8 +304,6 @@ export const ResearchDashboard: React.FC = () => {
           <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-xs text-gray-300" role="status">
             Loading dataset provenance…
           </div>
-        ) : provenanceQuery.isError ? (
-          renderErrorState(provenanceQuery.error, () => void provenanceQuery.refetch())
         ) : provenanceQuery.data ? (
           <DataQualityView
             collectionId={effectiveCollectionId}
@@ -374,6 +382,8 @@ export const ResearchDashboard: React.FC = () => {
             isFetching={clustersQuery.isFetching}
           />
         ) : null
+      )}
+        </>
       )}
     </div>
   );

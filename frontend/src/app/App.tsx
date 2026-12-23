@@ -66,7 +66,7 @@ export const App: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-[#0b0f19] text-gray-100 font-sans selection:bg-pink-500 selection:text-white">
       {/* Top Navbar */}
       <header className="fixed top-0 left-0 right-0 z-50 backdrop-blur-xl border-b transition-all duration-300 bg-gray-950/90 border-gray-800 shadow-xl">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center h-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap justify-between items-center gap-y-2 py-2 sm:py-0 sm:h-16">
           {/* Brand / Logo */}
           <div className="flex items-center gap-3">
             <button
@@ -94,7 +94,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* Functional Navigation Tabs */}
-          <nav className="flex items-center space-x-1 sm:space-x-2 overflow-x-auto">
+          <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1 sm:gap-2">
             {/* Scanner Tab */}
             <button
               type="button"
@@ -166,7 +166,7 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Content Spacer */}
-      <div className="pt-16 flex-grow">
+      <div className="pt-24 sm:pt-16 flex-grow">
         {activeTab === "scanner" && (
           <RepositoryOnboarding
             onAnalysisComplete={handleAnalysisComplete}

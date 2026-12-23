@@ -36,11 +36,11 @@ export const DataQualityView: React.FC<DataQualityViewProps> = ({
             </p>
           </div>
           <ExportBar
-            filenameBase={`${collectionId}_dataset_provenance`}
+            filenameBase={`${collectionId}_all_datasets_provenance`}
             rows={provenance.datasets as unknown as Record<string, unknown>[]}
             metadata={{
               collection_id: collectionId,
-              dataset_id: datasetId,
+              dataset_id: provenance.datasets.map((d) => d.dataset_id).join(",") || datasetId,
               stage: "phase03_phase04",
               protocol_id: "group_cv",
               units: "rows, groups, cells",
@@ -48,7 +48,7 @@ export const DataQualityView: React.FC<DataQualityViewProps> = ({
               evidence_scope: provenance.evidence_scope,
               holdout_excluded: provenance.holdout_excluded,
               page_only: false,
-              filters: {},
+              filters: { scope: "all_collection_datasets" },
             }}
             disabled={isFetching}
           />
