@@ -16,6 +16,7 @@ from ml_engine.research.warehouse import (
     ALLOWED_PHASE05_ARTIFACTS,
     ALLOWED_PHASE06_ARTIFACTS,
     ALLOWED_PHASE07_ARTIFACTS,
+    COLLECTION_SCOPED_TABLES,
     default_warehouse_db_path,
     ingest_collection,
     rebuild_warehouse_collection,
@@ -279,9 +280,9 @@ def test_offline_ingest_idempotency_conflicts_and_optional_clustering(tmp_path: 
     assert res1["status"] == "ingested"
     assert res1["has_clustering"] is False
     ver = verify_warehouse_collection("col-offline", db_path=db_path, paths=paths)
-    assert ver["counts"]["dev_observations"] == 3
-    assert ver["counts"]["oof_predictions"] == 3
-    assert ver["counts"]["cluster_memberships"] == 0
+    assert ver["counts"]["dim_dev_observations"] == 3
+    assert ver["counts"]["fact_oof_predictions"] == 3
+    assert ver["counts"]["fact_cluster_memberships"] == 0
 
     res2 = ingest_collection(
         collection_id="col-offline",
@@ -497,9 +498,124 @@ def test_real_warehouse_dev_v1_if_present() -> None:
         pytest.skip("research_warehouse.sqlite3 not present in clean offline checkout")
     ver = verify_warehouse_collection("dev-v1", db_path=db)
     assert ver["verified"] is True
-    assert ver["counts"]["dev_observations"] == 10394
-    assert ver["counts"]["oof_predictions"] == 145516
-    assert ver["counts"]["model_fold_metrics"] == 280
-    assert ver["counts"]["effort_curves"] == 1010
-    assert ver["counts"]["random_fold_curve_details"] == 2020
-    assert ver["counts"]["cluster_memberships"] == 10394
+    assert ver["counts"]["dim_dev_observations"] == 10394
+    assert ver["counts"]["fact_oof_predictions"] == 145516
+    assert ver["counts"]["fact_model_fold_metrics"] == 280
+    assert ver["counts"]["fact_effort_curves"] == 1010
+    assert ver["counts"]["fact_random_fold_curve_details"] == 2020
+    assert ver["counts"]["fact_cluster_memberships"] == 10394
+
+
+def test_phase09_2_schema_coverage_multi_collection_and_all_table_mutations(tmp_path: Path) -> None:
+    paths = ResearchPaths(root=tmp_path / "research")
+    _write_arff_and_partitions(paths)
+    _write_minimal_runs(paths)
+    opts = {
+        "phase05_run_id": "p05-test",
+        "phase06_run_id": "p06-test",
+        "phase07_run_id": "p07-test",
+        "phase08_run_id": None,
+        "paths": paths,
+        "verify_upstream_md5": False,
+    }
+
+    # 1. Schema coverage: every collection-scoped table is covered by COLLECTION_SCOPED_TABLES
+    base_db = tmp_path / "base.sqlite3"
+    ingest_collection(collection_id="trial", db_path=base_db, **opts)
+    with sqlite3.connect(str(base_db)) as conn:
+        all_tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+    assert all_tables - {"schema_metadata", "dim_collections"} == {t for t, _ in COLLECTION_SCOPED_TABLES}
+
+    # 2. All 3 Phase 09.2 mutations rejected by both verify and repeat ingest
+    for label, sql in (
+        ("ap_mean", "UPDATE fact_model_summaries SET average_precision_mean = 0.12"),
+        ("del_shap", "DELETE FROM fact_shap_local_examples"),
+        ("rule_conf", "UPDATE fact_rule_stability SET median_val_confidence = 0.123"),
+    ):
+        db_m = tmp_path / f"{label}.sqlite3"
+        db_m.write_bytes(base_db.read_bytes())
+        with sqlite3.connect(str(db_m)) as c:
+            c.execute(sql)
+            c.commit()
+        with pytest.raises(AssertionError):
+            verify_warehouse_collection("trial", db_path=db_m, paths=paths)
+        with pytest.raises(ValueError, match="damaged/corrupted"):
+            ingest_collection(collection_id="trial", db_path=db_m, **opts)
+
+    # 3. Multi-collection replacement refused and preserves both collections
+    db_multi = tmp_path / "multi.sqlite3"
+    ingest_collection(collection_id="trial", db_path=db_multi, **opts)
+    ingest_collection(collection_id="second", db_path=db_multi, **opts)
+    with pytest.raises(ValueError, match="contains other collections"):
+        rebuild_warehouse_collection(collection_id="trial", db_path=db_multi, replace=True, **opts)
+    assert verify_warehouse_collection("trial", db_path=db_multi, paths=paths)["verified"] is True
+    assert verify_warehouse_collection("second", db_path=db_multi, paths=paths)["verified"] is True
+
+    # 4. Incompatible protocol_sha256 rejected
+    m5p = paths.runs_dir / "p05-test" / "experiment_manifest.json"
+    m5 = json.loads(m5p.read_text(encoding="utf-8"))
+    m5["protocol_sha256"] = "bad-protocol-sha"
+    m5p.write_text(json.dumps(m5), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match partition manifest protocol_sha256"):
+        ingest_collection(collection_id="bad-proto", db_path=tmp_path / "bad_proto.sqlite3", **opts)
+
+
+def test_phase09_2_reconciliation_inventory_and_wrong_shap_score(tmp_path: Path) -> None:
+    """Verify >=36 reconciliation checks and that a wrong SHAP API score fails without count change."""
+    import csv
+    import inspect
+
+    from ml_engine.research.reconcile import run_source_sql_api_reconciliation
+
+    expected_src_tokens = {
+        "{ds_id}_dev_positives",
+        "cluster_memberships",
+        "kmeans_profiles",
+        "dbscan_profiles",
+        "jm1_noise_total",
+    }
+    src = inspect.getsource(run_source_sql_api_reconciliation)
+    for token in expected_src_tokens:
+        assert token in src, f"Missing restored check token {token} in reconcile.py"
+
+    real_db = default_warehouse_db_path()
+    if real_db.exists():
+        copy_db = tmp_path / "reconcile_copy.sqlite3"
+        copy_db.write_bytes(real_db.read_bytes())
+        rec_csv = tmp_path / "rec_ok.csv"
+        ok_res = run_source_sql_api_reconciliation(
+            collection_id="dev-v1",
+            db_path=copy_db,
+            out_csv=rec_csv,
+        )
+        assert ok_res["reconciled"] is True
+        assert ok_res["checks_passed"] >= 36
+        with rec_csv.open("r", encoding="utf-8") as f:
+            check_ids = {row["check_id"] for row in csv.DictReader(f)}
+        assert {
+            "kc1_dev_positives",
+            "jm1_dev_positives",
+            "cluster_memberships",
+            "kmeans_profiles",
+            "dbscan_profiles",
+            "jm1_noise_total",
+        }.issubset(check_ids)
+
+        # Mutate one SHAP local example's rf_score while keeping row count unchanged
+        with sqlite3.connect(str(copy_db)) as conn:
+            conn.execute(
+                "UPDATE fact_shap_local_examples SET rf_score = 0.999999 "
+                "WHERE rowid = (SELECT MIN(rowid) FROM fact_shap_local_examples WHERE collection_id = 'dev-v1')"
+            )
+            conn.commit()
+        with pytest.raises(AssertionError, match="shap_6_examples_match_oof"):
+            run_source_sql_api_reconciliation(
+                collection_id="dev-v1",
+                db_path=copy_db,
+                out_csv=tmp_path / "rec_bad.csv",
+            )

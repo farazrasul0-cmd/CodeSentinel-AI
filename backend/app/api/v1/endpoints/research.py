@@ -23,7 +23,7 @@ from app.schemas.research import (
     RulesResponse,
 )
 
-EXPECTED_SCHEMA_VERSION = "research-warehouse-v1.0"
+EXPECTED_SCHEMA_VERSION = "research-warehouse-v1.1"
 ALLOWED_PROTOCOLS = frozenset({"group_cv", "conventional_cv"})
 ALLOWED_MODEL_SORT = frozenset(
     {
@@ -784,6 +784,7 @@ def get_clusters(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
     include_pca: bool = Query(default=False),
+    include_memberships: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db_path: Path = Depends(get_research_db_path),
@@ -871,6 +872,24 @@ def get_clusters(
                     [*params, limit, offset],
                 ).fetchall()
             ]
+        membership_total = conn.execute(
+            f"SELECT COUNT(*) FROM fact_cluster_memberships WHERE {where_sql}",
+            params,
+        ).fetchone()[0]
+        memberships: list[dict[str, Any]] = []
+        if include_memberships:
+            memberships = [
+                {**dict(r), "dbscan_is_qualified_main": bool(r["dbscan_is_qualified_main"])}
+                for r in conn.execute(
+                    f"""SELECT dataset_id, row_id, kmeans_k, kmeans_seed, kmeans_cluster,
+                               dbscan_is_qualified_main, dbscan_cluster
+                        FROM fact_cluster_memberships
+                        WHERE {where_sql}
+                        ORDER BY dataset_id ASC, row_id ASC
+                        LIMIT ? OFFSET ?""",
+                    [*params, limit, offset],
+                ).fetchall()
+            ]
         return {
             "collection_id": col["collection_id"],
             "evidence_scope": col["evidence_scope"],
@@ -881,6 +900,8 @@ def get_clusters(
             "profiles": profiles,
             "pca_total": pca_total,
             "pca_coords": pca_coords,
+            "membership_total": membership_total,
+            "memberships": memberships,
         }
     finally:
         conn.close()

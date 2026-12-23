@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-WAREHOUSE_SCHEMA_VERSION = "research-warehouse-v1.0"
+WAREHOUSE_SCHEMA_VERSION = "research-warehouse-v1.1"
 
 WAREHOUSE_DDL = """
 PRAGMA foreign_keys = ON;

@@ -264,6 +264,17 @@ def test_compare_deterministic_runs_rejects_tampering_null_vs_zero_and_missing_f
     with pytest.raises(AssertionError, match="Artifact key set mismatch"):
         compare_deterministic_clustering_runs(ra_keys, rb_keys)
 
+    # 5b. Unexpected extra artifact key listed in BOTH manifests rejected
+    ra_extra, rb_extra = _build_synthetic_run_pair(tmp_path / "case_extra_both")
+    for rdir_x in (ra_extra, rb_extra):
+        extra_bytes = b"col\n1\n"
+        (rdir_x / "tables/unexpected_extra.csv").write_bytes(extra_bytes)
+        mx = json.loads((rdir_x / "run_manifest.json").read_text(encoding="utf-8"))
+        mx["artifact_checksums"]["tables/unexpected_extra.csv"] = compute_sha256(extra_bytes)
+        (rdir_x / "run_manifest.json").write_text(json.dumps(mx), encoding="utf-8")
+    with pytest.raises(AssertionError, match="Unexpected undeclared artifact keys"):
+        compare_deterministic_clustering_runs(ra_extra, rb_extra)
+
     # 6. Genuine float tolerance (within 1e-12 passes; > 1e-12 fails)
     ra_tol, rb_tol = _build_synthetic_run_pair(tmp_path / "case_tol")
     ok_csv = b"dataset_id,k,mean_silhouette,mean_inertia\ntoy,2,0.5,10.000000000001\n"

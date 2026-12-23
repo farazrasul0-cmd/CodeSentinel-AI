@@ -162,3 +162,5 @@ class ClustersResponse(BaseModel):
     profiles: list[dict[str, Any]]
     pca_total: int = 0
     pca_coords: list[dict[str, Any]]
+    membership_total: int = 0
+    memberships: list[dict[str, Any]] = []
