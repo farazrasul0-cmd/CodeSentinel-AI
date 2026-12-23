@@ -1,0 +1,76 @@
+{
+  "config_version": "1.0.0",
+  "phase": "08",
+  "protocol_reference": "research/configs/protocol_v1.json",
+  "datasets": ["kc1", "jm1"],
+  "partition_scope": "development_only",
+  "excluded_partition": "final_holdout_LOCKED",
+  "feature_policy": {
+    "source": "native_academic_predictor_allowlist",
+    "expected_feature_count": 21,
+    "excluded_fields": [
+      "defects",
+      "row_id",
+      "group_id",
+      "dataset_id",
+      "fold",
+      "partition",
+      "scanner_features",
+      "predictions",
+      "shap_values",
+      "rule_outputs"
+    ],
+    "preserve_duplicates": true,
+    "preserve_conflicting_labels": true,
+    "combine_projects": false
+  },
+  "preprocessing": {
+    "fit_scope": "full_project_development_matrix",
+    "imputation": "median",
+    "constant_removal": true,
+    "variance_threshold": 0.0,
+    "skew_transform": "log1p_for_verified_nonnegative_metrics",
+    "scaling": "StandardScaler",
+    "reuse_in_supervised_cv": false
+  },
+  "kmeans": {
+    "k_values": [2, 3, 4, 5, 6, 7, 8],
+    "seeds": [42, 43, 44, 45, 46],
+    "init": "k-means++",
+    "n_init": 10,
+    "max_iter": 300,
+    "metric": "euclidean",
+    "selection_rule": {
+      "primary": "highest_mean_silhouette_across_5_valid_fits",
+      "tie_break_1": "higher_mean_pairwise_ari",
+      "tie_break_2": "smaller_k",
+      "representative_seed_rule": "highest_mean_ari_with_other_4_seeds_then_smaller_seed"
+    }
+  },
+  "dbscan": {
+    "min_samples_grid": [5, 10, 20],
+    "k_distance_definition": "distance_to_min_samples_th_neighbor_including_self",
+    "eps_percentiles": [80, 90, 95],
+    "quantile_method": "linear",
+    "deduplicate_eps": true,
+    "omit_nonpositive_eps": true,
+    "metric": "euclidean",
+    "non_noise_silhouette_rule": "compute_only_when_2_le_n_clusters_lt_n_non_noise",
+    "main_figure_selection_rule": {
+      "min_non_noise_coverage": 0.80,
+      "primary": "highest_non_noise_silhouette",
+      "tie_break_1": "higher_non_noise_coverage",
+      "tie_break_2": "smaller_min_samples",
+      "tie_break_3": "smaller_eps"
+    }
+  },
+  "pca_visualization": {
+    "n_components": 2,
+    "random_state": 42,
+    "purpose": "2d_visualization_only_not_for_fitting_or_selection"
+  },
+  "profiling": {
+    "freeze_memberships_before_label_join": true,
+    "verify_one_to_one_row_id_join": true
+  }
+}

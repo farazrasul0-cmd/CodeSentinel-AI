@@ -166,6 +166,14 @@ def build_parser() -> argparse.ArgumentParser:
     eff_p.add_argument("--figures-dir", default=None, help="Directory for PNG/SVG figures and CSVs")
     eff_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
 
+    clu_p = subparsers.add_parser("cluster", help="Run Phase 08 exploratory clustering")
+    clu_p.add_argument("--dataset", required=True, help="Dataset ID (kc1, jm1, or all)")
+    clu_p.add_argument("--run-id", default="phase08-dev", help="Immutable clustering run ID")
+    clu_p.add_argument("--config", default=None, help="Optional path to clustering config JSON")
+    clu_p.add_argument("--figures-dir", default=None, help="Directory for PNG/SVG figures and CSVs")
+    clu_p.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
+    clu_p.add_argument("--repro-run-id", default=None, help="Optional second run ID to verify determinism")
+
     return parser
 
 
@@ -283,6 +291,48 @@ def main(argv: list[str] | None = None) -> int:
         if args.figures_dir:
             figs = generate_phase07_figures(paths.runs_dir / args.run_id, Path(args.figures_dir))
             print(f"[FIGURES] Generated {len(figs)} outputs in {args.figures_dir}")
+        return 0
+    if args.command == "cluster":
+        from ml_engine.research.clustering import (
+            compare_deterministic_clustering_runs,
+            run_clustering_experiment,
+        )
+        from ml_engine.research.clustering_viz import generate_phase08_figures
+
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        cfg_p = Path(args.config) if args.config else None
+        datasets = _resolve_datasets(args.dataset)
+        manifest = run_clustering_experiment(
+            datasets=datasets,
+            run_id=args.run_id,
+            paths=paths,
+            config_path=cfg_p,
+            verify_upstream_md5=not args.skip_md5,
+        )
+        for ds_id, ds_info in manifest["datasets"].items():
+            km = ds_info["kmeans"]
+            db = ds_info["dbscan"]
+            print(
+                f"[CLUSTER] {ds_id} dev_rows={ds_info['n_dev_rows']} "
+                f"km_k={km['selected_k']} km_seed={km['selected_seed']} "
+                f"db_sel={'yes' if db['selected_record'] else 'no'}"
+            )
+        if args.figures_dir:
+            figs = generate_phase08_figures(paths.runs_dir / args.run_id, Path(args.figures_dir))
+            print(f"[FIGURES] Generated {len(figs)} outputs in {args.figures_dir}")
+        if args.repro_run_id:
+            run_clustering_experiment(
+                datasets=datasets,
+                run_id=args.repro_run_id,
+                paths=paths,
+                config_path=cfg_p,
+                verify_upstream_md5=not args.skip_md5,
+            )
+            repro = compare_deterministic_clustering_runs(
+                paths.runs_dir / args.run_id,
+                paths.runs_dir / args.repro_run_id,
+            )
+            print(f"[REPRO-OK] {json.dumps(repro)}")
         return 0
     parser.print_help()
     return 1
