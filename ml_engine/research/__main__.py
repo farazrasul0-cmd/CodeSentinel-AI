@@ -176,6 +176,21 @@ def build_parser() -> argparse.ArgumentParser:
     clu_p.add_argument("--repro-run-id", default=None, help="Optional second run ID to verify determinism")
     clu_p.add_argument("--supersedes-run-id", default=None, help="Optional prior run ID superseded by this run")
 
+    wh_p = subparsers.add_parser("warehouse", help="Phase 09 SQLite analytical warehouse commands")
+    wh_sub = wh_p.add_subparsers(dest="warehouse_action", required=True)
+    for wh_act in ("ingest", "rebuild"):
+        p_in = wh_sub.add_parser(wh_act, help=f"{wh_act.capitalize()} a verified collection into SQLite")
+        p_in.add_argument("--collection-id", default="dev-v1", help="Collection identifier")
+        p_in.add_argument("--phase05-run", default="phase05-dev-v2", help="Phase 05 run ID")
+        p_in.add_argument("--phase06-run", default="phase06-dev", help="Phase 06 run ID")
+        p_in.add_argument("--phase07-run", default="phase07-dev-v2", help="Phase 07 run ID")
+        p_in.add_argument("--phase08-run", default="phase08-dev-v2", help="Phase 08 run ID (or 'none')")
+        p_in.add_argument("--db-path", default=None, help="Optional target SQLite database path")
+        p_in.add_argument("--skip-md5", action="store_true", help="Skip upstream MD5 check")
+    p_ver = wh_sub.add_parser("verify", help="Verify an ingested warehouse collection")
+    p_ver.add_argument("--collection-id", default="dev-v1", help="Collection identifier")
+    p_ver.add_argument("--db-path", default=None, help="Optional SQLite database path")
+
     return parser
 
 
@@ -339,6 +354,37 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"[REPRO-OK] {json.dumps(repro)}")
         return 0
+    if args.command == "warehouse":
+        from ml_engine.research.warehouse import (
+            ingest_collection,
+            verify_warehouse_collection,
+        )
+
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        db_p = Path(args.db_path) if args.db_path else None
+        if args.warehouse_action in ("ingest", "rebuild"):
+            if args.warehouse_action == "rebuild" and db_p is not None and db_p.exists():
+                db_p.unlink()
+            p08_id = None if str(args.phase08_run).lower() == "none" else args.phase08_run
+            res = ingest_collection(
+                collection_id=args.collection_id,
+                phase05_run_id=args.phase05_run,
+                phase06_run_id=args.phase06_run,
+                phase07_run_id=args.phase07_run,
+                phase08_run_id=p08_id,
+                paths=paths,
+                db_path=db_p,
+                verify_upstream_md5=not args.skip_md5,
+            )
+            print(f"[WAREHOUSE-{res['status'].upper()}] {json.dumps(res)}")
+            if args.warehouse_action == "rebuild":
+                ver = verify_warehouse_collection(args.collection_id, db_path=db_p, paths=paths)
+                print(f"[WAREHOUSE-VERIFIED] {json.dumps(ver)}")
+            return 0
+        if args.warehouse_action == "verify":
+            ver = verify_warehouse_collection(args.collection_id, db_path=db_p, paths=paths)
+            print(f"[WAREHOUSE-VERIFIED] {json.dumps(ver)}")
+            return 0
     parser.print_help()
     return 1
 

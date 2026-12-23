@@ -57,3 +57,7 @@ Froze `clustering_v1.json` (native 21 predictors, median imputation, constant re
 ## Phase 08.1 · 23 December 2026
 
 Replaced interpolated effort curves and the diagonal random baseline in `effort.py` with exact whole-module prefix evaluations at every 1% LOC grid point (`phase07-dev-v2`, reusing verified `phase07-dev` TreeSHAP), bringing all 10 `recall_vs_loc_curve.csv` 20%-LOC points into exact `0.0` agreement with `effort_summary.csv`. Repaired `partition_manifest_sha256` and `compare_deterministic_clustering_runs` in `clustering.py` (`phase08-dev-v2`, validating file hashes, null masks, and partition ARI `== 1.0`), removed the collapsed K-means fallback, and verified both populated-workspace and clean-checkout test suites.
+
+## Phase 09 · 23 December 2026
+
+Built the separate gitignored SQLite analytical warehouse (`research-warehouse-v1.0`, `research/warehouse/research_warehouse.sqlite3`) and mounted the read-only FastAPI research router under `/api/v1/research/...`. Collection `dev-v1` atomically ingests `phase05-dev-v2`, `phase06-dev`, `phase07-dev-v2`, and `phase08-dev-v2` after byte-level SHA-256 verification and 101-budget effort recomputation, keeping `final_holdout_LOCKED` excluded everywhere and leaving existing scanner, benchmark, scorecard, and export routes unchanged.
