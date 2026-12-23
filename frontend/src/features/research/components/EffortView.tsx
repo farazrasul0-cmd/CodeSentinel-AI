@@ -11,7 +11,14 @@ import {
   YAxis,
 } from "recharts";
 import { EffortResponse } from "../../../shared/types/research";
-import { formatCount, formatDecimal, formatPercent, formatRatio } from "../utils/exportUtils";
+import {
+  buildEffortConclusion,
+  computeExactRandom20Pct,
+  formatCount,
+  formatDecimal,
+  formatPercent,
+  formatRatio,
+} from "../utils/exportUtils";
 import { ExportBar } from "./ExportBar";
 
 interface EffortViewProps {
@@ -20,14 +27,6 @@ interface EffortViewProps {
   data: EffortResponse;
   isFetching?: boolean;
 }
-
-const POLICY_META: Record<string, { label: string; color: string; strokeDash?: string }> = {
-  rf_score_per_loc: { label: "RF Score / LOC", color: "#f43f5e" },
-  smallest_first: { label: "Smallest First", color: "#38bdf8" },
-  rf_raw_score: { label: "RF Raw Score", color: "#a78bfa" },
-  random_baseline: { label: "Random (1,000 perms/fold)", color: "#fbbf24", strokeDash: "6 4" },
-  largest_first: { label: "Largest First", color: "#9ca3af", strokeDash: "3 3" },
-};
 
 const POLICY_ORDER = [
   "rf_score_per_loc",
@@ -46,17 +45,28 @@ export const EffortView: React.FC<EffortViewProps> = ({
   const [budgetPct, setBudgetPct] = useState<number>(20);
   const [showFoldTable, setShowFoldTable] = useState<boolean>(false);
 
-  const randomExpected20 = useMemo(() => {
-    const rows = data.random_fold_details.filter(
-      (r) => Math.abs(r.loc_fraction - 0.2) < 1e-6
-    );
-    if (rows.length === 0) return null;
-    const expectedFound = rows.reduce(
-      (acc, r) => acc + (r.n_permutations > 0 ? r.perm_found_sum / r.n_permutations : 0),
-      0
-    );
-    return expectedFound;
-  }, [data.random_fold_details]);
+  const randomExpectation = useMemo(
+    () => computeExactRandom20Pct(data.random_fold_details, 10),
+    [data.random_fold_details]
+  );
+
+  const policyMeta: Record<string, { label: string; color: string; strokeDash?: string }> = useMemo(
+    () => ({
+      rf_score_per_loc: { label: "RF Score / LOC", color: "#f43f5e" },
+      smallest_first: { label: "Smallest First", color: "#38bdf8" },
+      rf_raw_score: { label: "RF Raw Score", color: "#a78bfa" },
+      random_baseline: {
+        label:
+          randomExpectation.permutationsPerFold !== null
+            ? `Random (${formatCount(randomExpectation.permutationsPerFold)} perms/fold)`
+            : "Random Baseline",
+        color: "#fbbf24",
+        strokeDash: "6 4",
+      },
+      largest_first: { label: "Largest First", color: "#9ca3af", strokeDash: "3 3" },
+    }),
+    [randomExpectation.permutationsPerFold]
+  );
 
   const chartData = useMemo(() => {
     const byFraction = new Map<number, Record<string, number | null>>();
@@ -88,11 +98,23 @@ export const EffortView: React.FC<EffortViewProps> = ({
     );
   }, [data.summaries]);
 
-  const isJm1 = datasetId.toLowerCase() === "jm1";
+  const exportRows = useMemo(() => {
+    return sortedSummaries.map((row) => ({
+      ...row,
+      exact_random_expected_defective:
+        row.policy === "random_baseline" ? randomExpectation.expectedFound : null,
+      random_permutations_per_fold:
+        row.policy === "random_baseline" ? randomExpectation.permutationsPerFold : null,
+    }));
+  }, [sortedSummaries, randomExpectation]);
+
+  const conclusionText = useMemo(
+    () => buildEffortConclusion(datasetId, sortedSummaries, randomExpectation.expectedFound),
+    [datasetId, sortedSummaries, randomExpectation.expectedFound]
+  );
 
   return (
     <div className="space-y-5">
-      {/* Main Comparison: Chart + 20% Fixed Summary side-by-side on wide screens */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Step Curve Panel */}
         <section
@@ -159,13 +181,13 @@ export const EffortView: React.FC<EffortViewProps> = ({
                   }}
                   formatter={(value: unknown, name: string) => [
                     typeof value === "number" ? formatPercent(value, 2) : "Unavailable",
-                    POLICY_META[name]?.label ?? name,
+                    policyMeta[name]?.label ?? name,
                   ]}
                   labelFormatter={(label) => `LOC Budget: ${label}%`}
                 />
                 <Legend
                   wrapperStyle={{ fontSize: "11px" }}
-                  formatter={(value) => POLICY_META[value]?.label ?? value}
+                  formatter={(value) => policyMeta[value]?.label ?? value}
                 />
                 <ReferenceLine
                   x={20}
@@ -174,20 +196,16 @@ export const EffortView: React.FC<EffortViewProps> = ({
                   label={{ value: "20% Fixed", fill: "#fda4af", fontSize: 10, position: "top" }}
                 />
                 {budgetPct !== 20 && (
-                  <ReferenceLine
-                    x={budgetPct}
-                    stroke="#38bdf8"
-                    strokeDasharray="2 2"
-                  />
+                  <ReferenceLine x={budgetPct} stroke="#38bdf8" strokeDasharray="2 2" />
                 )}
                 {POLICY_ORDER.map((policy) => (
                   <Line
                     key={policy}
                     type="stepAfter"
                     dataKey={policy}
-                    stroke={POLICY_META[policy].color}
+                    stroke={policyMeta[policy].color}
                     strokeWidth={policy === "rf_score_per_loc" ? 2.5 : 1.75}
-                    strokeDasharray={POLICY_META[policy].strokeDash}
+                    strokeDasharray={policyMeta[policy].strokeDash}
                     dot={false}
                     isAnimationActive={false}
                   />
@@ -213,7 +231,7 @@ export const EffortView: React.FC<EffortViewProps> = ({
                   className="rounded-lg border border-gray-800 bg-gray-900/70 px-2.5 py-2"
                 >
                   <div className="text-[11px] text-gray-400 truncate">
-                    {POLICY_META[policy]?.label ?? policy}
+                    {policyMeta[policy]?.label ?? policy}
                   </div>
                   <div className="text-sm font-mono font-semibold text-white mt-0.5">
                     {row && row.mean_recall !== null ? formatPercent(row.mean_recall, 2) : "Unavailable"}
@@ -244,14 +262,14 @@ export const EffortView: React.FC<EffortViewProps> = ({
               </div>
               <ExportBar
                 filenameBase={`${collectionId}_${datasetId}_effort_20pct`}
-                rows={sortedSummaries as unknown as Record<string, unknown>[]}
+                rows={exportRows as unknown as Record<string, unknown>[]}
                 metadata={{
                   collection_id: collectionId,
                   dataset_id: datasetId,
                   stage: "phase07",
                   protocol_id: "group_cv",
                   units: "defective_modules, loc, ratio_0_to_1",
-                  aggregation: "pooled_and_fold_mean_sd",
+                  aggregation: "pooled_sum_with_exact_random_expectation_and_fold_mean_sd",
                   evidence_scope: data.evidence_scope,
                   holdout_excluded: true,
                   page_only: false,
@@ -275,31 +293,36 @@ export const EffortView: React.FC<EffortViewProps> = ({
                 <tbody className="divide-y divide-gray-800/70">
                   {sortedSummaries.map((row) => {
                     const isRandom = row.policy === "random_baseline";
-                    const foundDisplay =
-                      isRandom && randomExpected20 !== null
-                        ? `${formatDecimal(randomExpected20, 3)} / ${formatCount(row.pooled_eligible_defective)}`
-                        : `${formatCount(row.pooled_found_defective)} / ${formatCount(row.pooled_eligible_defective)}`;
+                    const foundDisplay = isRandom
+                      ? randomExpectation.expectedFound !== null
+                        ? `${formatDecimal(randomExpectation.expectedFound, 3)} / ${formatCount(row.pooled_eligible_defective)}`
+                        : `Unavailable / ${formatCount(row.pooled_eligible_defective)}`
+                      : `${formatCount(row.pooled_found_defective)} / ${formatCount(row.pooled_eligible_defective)}`;
+                    const modulesDisplay = isRandom
+                      ? row.pooled_modules_reviewed > 0
+                        ? `${formatDecimal(row.pooled_modules_reviewed, 1)} (exp.) / ${formatCount(row.pooled_eligible_modules)}`
+                        : "Permuted (N/A)"
+                      : `${formatCount(row.pooled_modules_reviewed)} / ${formatCount(row.pooled_eligible_modules)}`;
+
                     return (
                       <tr key={row.policy} className="hover:bg-gray-800/40">
                         <td className="py-2.5 pr-2 font-medium text-gray-100">
                           <div className="flex items-center gap-2">
                             <span
                               className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: POLICY_META[row.policy]?.color ?? "#9ca3af" }}
+                              style={{ backgroundColor: policyMeta[row.policy]?.color ?? "#9ca3af" }}
                             />
-                            <span>{POLICY_META[row.policy]?.label ?? row.policy}</span>
+                            <span>{policyMeta[row.policy]?.label ?? row.policy}</span>
                           </div>
-                          <div className="text-[11px] font-mono text-gray-500 pl-4">
-                            {formatCount(row.pooled_spent_loc)} / {formatCount(row.pooled_eligible_loc)} LOC
+                          <div className="text-[11px] font-mono text-gray-400 pl-4">
+                            {formatDecimal(row.pooled_spent_loc, 1)} / {formatDecimal(row.pooled_eligible_loc, 1)} LOC
                           </div>
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono text-gray-100">
                           {foundDisplay}
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono text-gray-300">
-                          {isRandom
-                            ? "Permuted"
-                            : `${formatCount(row.pooled_modules_reviewed)} / ${formatCount(row.pooled_eligible_modules)}`}
+                          {modulesDisplay}
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono font-semibold text-emerald-300">
                           {formatPercent(row.pooled_recall_at_20pct_loc, 2)}
@@ -315,19 +338,15 @@ export const EffortView: React.FC<EffortViewProps> = ({
             </div>
           </div>
 
-          {/* Methodological & Trade-off Notes */}
+          {/* Dynamic Methodological & Trade-off Notes */}
           <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5 text-xs text-gray-300 space-y-1.5">
             <p>
-              <strong className="text-white">Stop-before-overflow rule:</strong> Modules are inspected whole; if the next module exceeds the 20% fold LOC budget, inspection stops without partial credit.
+              <strong className="text-white">Stop-before-overflow rule:</strong> Modules are inspected whole; if the next
+              module exceeds the 20% fold LOC budget, inspection stops without partial credit.
             </p>
-            {isJm1 ? (
-              <p className="text-amber-200/90">
-                <strong className="text-amber-300">JM1 trade-off:</strong> Smallest-first finds slightly more defective modules (600/1,684) than RF Score/LOC (592/1,684), but requires inspecting 5,272 small modules instead of 3,393. Fewer modules alone does not prove less elapsed review time.
-              </p>
-            ) : (
-              <p>
-                <strong className="text-emerald-300">KC1 result:</strong> RF Score/LOC finds 97/261 defective modules across 482 modules, outperforming smallest-first (88/261 across 1,121 modules) and random order (51.419 expected). Fewer modules alone does not establish less elapsed review time.
-              </p>
+            <p className="text-emerald-200/95">{conclusionText}</p>
+            {randomExpectation.errorReason && (
+              <p className="text-amber-300">Random expectation unavailable: {randomExpectation.errorReason}</p>
             )}
           </div>
         </section>
@@ -382,7 +401,7 @@ export const EffortView: React.FC<EffortViewProps> = ({
                   <tr key={`${r.fold}-${r.policy}`} className="hover:bg-gray-800/30">
                     <td className="py-1.5 px-2">{r.fold}</td>
                     <td className="py-1.5 px-2 font-sans text-gray-200">
-                      {POLICY_META[r.policy]?.label ?? r.policy}
+                      {policyMeta[r.policy]?.label ?? r.policy}
                     </td>
                     <td className="py-1.5 px-2 text-right">
                       {r.modules_reviewed} / {r.eligible_modules}

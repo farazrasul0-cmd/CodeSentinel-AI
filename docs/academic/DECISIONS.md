@@ -73,3 +73,7 @@ Bumped the warehouse contract to `research-warehouse-v1.1` (rejecting both earli
 ## Phase 10 · 24 December 2026
 
 Built the interactive Web Data Mining Research Dashboard in React/TypeScript/TanStack Query/Recharts (`ResearchDashboard.tsx` and 6 modular views) consuming the read-only `research-warehouse-v1.1` FastAPI endpoints. Enforced client-side `research-warehouse-v1.1` and `development_only` boundary validation, `AbortSignal` cancellation, `500`-row pagination clamping, `0` vs. `null` distinction, CSV/JSON provenance exports, and strict separation from the 9-feature Scanner and Fixture Demo (`AcademicBenchmarksViewer`). Final holdout remains locked until Phase 11.
+
+## Phase 10.1 · 24 December 2026
+
+Replaced the 200-row truncated rule fetch with validated full-dataset pagination (`getAllRulesForDataset`, `limit=500`, duplicate/stall/total checks), replaced hard-coded effort conclusions with dynamic `buildEffortConclusion` and `computeExactRandom20Pct`, added shared `collection_id`/`dataset_id`/ratio/pagination runtime guards, added Retry recovery on secondary endpoints, fixed narrow `390×844` navigation wrapping, and verified all 977 rendered rule fold rows across 113 patterns against `rules_fold_evaluation.csv`.

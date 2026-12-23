@@ -1,3 +1,5 @@
+import { EffortSummaryRow, RandomFoldDetailRow } from "../../../shared/types/research";
+
 export interface ResearchExportMetadata {
   collection_id: string;
   dataset_id: string;
@@ -42,6 +44,106 @@ export function formatDecimal(value: number | null | undefined, digits = 3): str
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
+}
+
+export interface RandomExpectationResult {
+  expectedFound: number | null;
+  nFolds: number;
+  permutationsPerFold: number | null;
+  errorReason: string | null;
+}
+
+export function computeExactRandom20Pct(
+  randomFoldDetails: RandomFoldDetailRow[],
+  expectedFoldCount = 10
+): RandomExpectationResult {
+  const at20 = randomFoldDetails.filter((r) => Math.abs(r.loc_fraction - 0.2) < 1e-6);
+  if (at20.length === 0) {
+    return {
+      expectedFound: null,
+      nFolds: 0,
+      permutationsPerFold: null,
+      errorReason: "No 20% LOC random fold details available.",
+    };
+  }
+  const byFold = new Map<number, RandomFoldDetailRow>();
+  for (const row of at20) {
+    if (
+      !Number.isFinite(row.perm_found_sum) ||
+      !Number.isFinite(row.n_permutations) ||
+      row.n_permutations <= 0
+    ) {
+      return {
+        expectedFound: null,
+        nFolds: byFold.size,
+        permutationsPerFold: null,
+        errorReason: `Invalid permutation denominator or sum at fold ${row.fold}.`,
+      };
+    }
+    if (byFold.has(row.fold)) {
+      return {
+        expectedFound: null,
+        nFolds: byFold.size,
+        permutationsPerFold: null,
+        errorReason: `Duplicate random fold detail at fold ${row.fold}.`,
+      };
+    }
+    byFold.set(row.fold, row);
+  }
+  if (byFold.size !== expectedFoldCount) {
+    return {
+      expectedFound: null,
+      nFolds: byFold.size,
+      permutationsPerFold: null,
+      errorReason: `Incomplete random folds (${byFold.size} of ${expectedFoldCount}).`,
+    };
+  }
+  let sum = 0;
+  const permCounts = new Set<number>();
+  for (const row of byFold.values()) {
+    sum += row.perm_found_sum / row.n_permutations;
+    permCounts.add(row.n_permutations);
+  }
+  return {
+    expectedFound: sum,
+    nFolds: byFold.size,
+    permutationsPerFold: permCounts.size === 1 ? Array.from(permCounts)[0] : null,
+    errorReason: null,
+  };
+}
+
+export function buildEffortConclusion(
+  datasetId: string,
+  summaries: EffortSummaryRow[],
+  randomExpected20: number | null
+): string {
+  const dsLabel = datasetId.toUpperCase();
+  const rfLoc = summaries.find((s) => s.policy === "rf_score_per_loc");
+  const smallest = summaries.find((s) => s.policy === "smallest_first");
+  if (!rfLoc || !smallest) {
+    return `${dsLabel}: Effort summary is incomplete; both RF Score/LOC and Smallest-First policies are required for comparison.`;
+  }
+
+  const nonRandom = summaries.filter((s) => s.policy !== "random_baseline");
+  const bestFound = Math.max(...nonRandom.map((s) => s.pooled_found_defective));
+  const winners = nonRandom.filter((s) => s.pooled_found_defective === bestFound);
+  const randText =
+    randomExpected20 !== null
+      ? ` vs. ${formatDecimal(randomExpected20, 3)} expected under random ordering`
+      : "";
+
+  if (winners.length > 1) {
+    return `${dsLabel} tie at 20% LOC: ${winners.map((w) => w.policy).join(" and ")} each find ${formatCount(bestFound)}/${formatCount(rfLoc.pooled_eligible_defective)} defective modules${randText}. Fewer modules alone does not establish less elapsed review time.`;
+  }
+
+  const diff = rfLoc.pooled_found_defective - smallest.pooled_found_defective;
+  if (diff > 0) {
+    return `${dsLabel} result: RF Score/LOC finds ${formatCount(rfLoc.pooled_found_defective)}/${formatCount(rfLoc.pooled_eligible_defective)} defective modules (${formatPercent(rfLoc.pooled_recall_at_20pct_loc, 2)} pooled; ${formatPercent(rfLoc.fold_recall_mean, 2)} fold mean) across ${formatCount(rfLoc.pooled_modules_reviewed)} modules, outperforming Smallest-First (${formatCount(smallest.pooled_found_defective)}/${formatCount(smallest.pooled_eligible_defective)} across ${formatCount(smallest.pooled_modules_reviewed)} modules)${randText}. Fewer modules alone does not establish less elapsed review time.`;
+  }
+  if (diff < 0) {
+    return `${dsLabel} trade-off: Smallest-First finds more defective modules (${formatCount(smallest.pooled_found_defective)}/${formatCount(smallest.pooled_eligible_defective)}, ${formatPercent(smallest.pooled_recall_at_20pct_loc, 2)} pooled) than RF Score/LOC (${formatCount(rfLoc.pooled_found_defective)}/${formatCount(rfLoc.pooled_eligible_defective)}, ${formatPercent(rfLoc.pooled_recall_at_20pct_loc, 2)} pooled)${randText}, but requires inspecting ${formatCount(smallest.pooled_modules_reviewed)} modules instead of ${formatCount(rfLoc.pooled_modules_reviewed)}. Fewer modules alone does not establish less elapsed review time.`;
+  }
+  return `${dsLabel} result: RF Score/LOC and Smallest-First both find ${formatCount(rfLoc.pooled_found_defective)}/${formatCount(rfLoc.pooled_eligible_defective)} defective modules (${formatCount(rfLoc.pooled_modules_reviewed)} vs. ${formatCount(smallest.pooled_modules_reviewed)} modules)${randText}.`;
 }
 
 function escapeCsvCell(value: unknown): string {

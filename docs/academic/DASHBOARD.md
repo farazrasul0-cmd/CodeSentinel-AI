@@ -35,7 +35,7 @@
 3. **Model Comparison (RQ1 & RQ5):**
    - Show the 7-classifier table under `group_cv`, inspect the Random Forest confusion matrix (`TP 80, FP 93, TN 1,333, FN 181`), and toggle **Conventional Stratified CV (RQ5 Leakage Comparator)** to illustrate duplicate leakage.
 4. **Association Rules (RQ2) & TreeSHAP Explanations:**
-   - Filter **Association Rules** to the shortlist (`ev(g)=HIGH & loc=HIGH`: `81/216` pooled confidence, `41.07%` median fold confidence).
+   - Filter **Association Rules** to the shortlist (`ev(g)=HIGH & loc=HIGH => defects=1`: `10` folds, `81/216` pooled confidence `37.50%`, `41.07%` median fold confidence; JM1 `ev(g)=HIGH & loc=HIGH & v(g)=HIGH => defects=1`: `10` folds, `576/1,491`, `38.74%` median) and toggle `Show Cut Points (exact_rule_id)` to inspect fold-specific thresholds.
    - Open **TreeSHAP Explanations** to inspect global mean `|SHAP|` and the saved TP, FP, FN validation examples (noting collinearity and non-causality).
 5. **Exploratory Clustering:**
    - On **JM1**, show DBSCAN noise (`192 / 384` defective modules) and load a 200-row paginated PCA projection on demand.

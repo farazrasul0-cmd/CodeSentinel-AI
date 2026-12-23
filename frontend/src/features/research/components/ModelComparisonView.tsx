@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import {
   CartesianGrid,
   Line,
@@ -53,11 +53,16 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
 
   const effectiveModelId = activeModel?.model_id ?? selectedModelId;
 
+  useEffect(() => {
+    setOofOffset(0);
+  }, [collectionId, datasetId, protocolId, effectiveModelId]);
+
   const foldsQuery = useQuery({
     queryKey: ["research", "model-folds", collectionId, datasetId, protocolId, effectiveModelId],
     queryFn: ({ signal }) =>
       researchApi.getModelFolds(collectionId, datasetId, protocolId, effectiveModelId, 20, 0, signal),
     enabled: Boolean(collectionId && datasetId && effectiveModelId),
+    retry: false,
   });
 
   const prCurveQuery = useQuery({
@@ -65,6 +70,7 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
     queryFn: ({ signal }) =>
       researchApi.getModelCurves(collectionId, datasetId, protocolId, effectiveModelId, "pr", signal),
     enabled: Boolean(collectionId && datasetId && effectiveModelId && protocolId === "group_cv"),
+    retry: false,
   });
 
   const rocCurveQuery = useQuery({
@@ -72,6 +78,7 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
     queryFn: ({ signal }) =>
       researchApi.getModelCurves(collectionId, datasetId, protocolId, effectiveModelId, "roc", signal),
     enabled: Boolean(collectionId && datasetId && effectiveModelId && protocolId === "group_cv"),
+    retry: false,
   });
 
   const oofQuery = useQuery({
@@ -97,6 +104,7 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
         signal
       ),
     enabled: Boolean(showOofSample && collectionId && datasetId && effectiveModelId),
+    retry: false,
   });
 
   const baselinePrevalence = sortedSummaries[0]?.positive_prevalence ?? null;
@@ -326,6 +334,17 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
                   <div className="text-xs text-gray-400 mb-1">Precision–Recall Curve</div>
                   {prCurveQuery.isLoading ? (
                     <div className="text-xs text-gray-400 py-10 text-center">Loading PR curve…</div>
+                  ) : prCurveQuery.isError ? (
+                    <div className="text-xs text-rose-300 py-6 text-center space-y-2" role="alert">
+                      <div>Failed to load PR curve.</div>
+                      <button
+                        type="button"
+                        onClick={() => void prCurveQuery.refetch()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-white"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Retry
+                      </button>
+                    </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart
@@ -359,6 +378,17 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
                   <div className="text-xs text-gray-400 mb-1">ROC Curve</div>
                   {rocCurveQuery.isLoading ? (
                     <div className="text-xs text-gray-400 py-10 text-center">Loading ROC curve…</div>
+                  ) : rocCurveQuery.isError ? (
+                    <div className="text-xs text-rose-300 py-6 text-center space-y-2" role="alert">
+                      <div>Failed to load ROC curve.</div>
+                      <button
+                        type="button"
+                        onClick={() => void rocCurveQuery.refetch()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-white"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Retry
+                      </button>
+                    </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart
@@ -459,6 +489,17 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
 
         {foldsQuery.isLoading ? (
           <div className="text-xs text-gray-400">Loading fold metrics…</div>
+        ) : foldsQuery.isError ? (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-center justify-between" role="alert">
+            <span>Failed to load per-fold metrics.</span>
+            <button
+              type="button"
+              onClick={() => void foldsQuery.refetch()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-white"
+            >
+              <RefreshCw className="w-3 h-3" /> Retry
+            </button>
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse font-mono">
@@ -485,7 +526,19 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
                       selectedFold === f.fold ? "bg-pink-500/10" : "hover:bg-gray-800/30"
                     }`}
                   >
-                    <td className="py-1.5 px-2">{f.fold}</td>
+                    <td className="py-1.5 px-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFold(f.fold);
+                          setOofOffset(0);
+                        }}
+                        aria-pressed={selectedFold === f.fold}
+                        className="px-2 py-0.5 rounded bg-gray-800/80 hover:bg-gray-700 text-white focus:outline-none focus:ring-2 focus:ring-pink-400"
+                      >
+                        Fold {f.fold}
+                      </button>
+                    </td>
                     <td className="py-1.5 px-2 text-right">
                       {f.val_obs} ({f.val_positives})
                     </td>
@@ -544,12 +597,23 @@ export const ModelComparisonView: React.FC<ModelComparisonViewProps> = ({
                     page_only: true,
                     filters: { model_id: effectiveModelId, fold: selectedFold, offset: oofOffset, limit: 25 },
                   }}
-                  disabled={oofQuery.isFetching}
+                  disabled={oofQuery.isFetching || oofQuery.isError}
                 />
               </div>
             </div>
             {oofQuery.isLoading ? (
               <div className="text-xs text-gray-400">Loading OOF rows…</div>
+            ) : oofQuery.isError ? (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-center justify-between" role="alert">
+                <span>Failed to load OOF predictions for fold {selectedFold}.</span>
+                <button
+                  type="button"
+                  onClick={() => void oofQuery.refetch()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-white"
+                >
+                  <RefreshCw className="w-3 h-3" /> Retry
+                </button>
+              </div>
             ) : (
               <div className="overflow-x-auto max-h-64">
                 <table className="w-full text-left text-xs border-collapse font-mono">
