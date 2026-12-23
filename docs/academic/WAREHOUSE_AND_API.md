@@ -4,7 +4,7 @@
 **Default Database Path (gitignored):** `research/warehouse/research_warehouse.sqlite3`  
 **Collection ID:** `dev-v1` (Development-only; `final_holdout_LOCKED` excluded everywhere)  
 
-## 1. Schema Diagram & Primary Keys
+## 1. Schema Diagram & Primary Keys (`34` Tables, `5` Views, `5` Indexes)
 
 ```mermaid
 erDiagram
@@ -40,7 +40,8 @@ erDiagram
 
 - **Ingest:** `python -m ml_engine.research warehouse ingest --collection-id dev-v1`
 - **Verify:** `python -m ml_engine.research warehouse verify --collection-id dev-v1`
-- **Rebuild in Temp Location:** `python -m ml_engine.research warehouse rebuild --collection-id dev-v1 --db-path /tmp/wh_rebuild.sqlite3`
+- **Rebuild in Fresh Safe Path:** `python -m ml_engine.research warehouse rebuild --collection-id dev-v1` (defaults to a fresh timestamped path; builds in a unique temp DB, verifies counts & logical content digest, and replaces `--db-path` only when `--replace` is passed and the existing DB passes identity verification)
+- **Reconcile Source ↔ SQL ↔ API:** `python -m ml_engine.research warehouse reconcile --collection-id dev-v1`
 
 ## 4. Read-Only FastAPI Endpoints (`/api/v1/research/...`)
 

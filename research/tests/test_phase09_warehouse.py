@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from ml_engine.research.__main__ import main as cli_main
 from ml_engine.research.data.provenance import ResearchPaths, compute_sha256
 from ml_engine.research.data.registry import NASA_MCCABE_HALSTEAD_FEATURES
 from ml_engine.research.warehouse import (
@@ -17,6 +18,7 @@ from ml_engine.research.warehouse import (
     ALLOWED_PHASE07_ARTIFACTS,
     default_warehouse_db_path,
     ingest_collection,
+    rebuild_warehouse_collection,
     verify_warehouse_collection,
 )
 
@@ -102,7 +104,9 @@ def _write_arff_and_partitions(paths: ResearchPaths) -> None:
         "dataset_sha256": raw_sha,
         "protocol_sha256": "proto123",
         "artifacts": {
-            "primary_split": {"sha256": compute_sha256((part_dir / "primary_split.csv").read_bytes())},
+            "primary_split_csv": {"sha256": compute_sha256((part_dir / "primary_split.csv").read_bytes())},
+            "dev_group_cv_folds_csv": {"sha256": compute_sha256((part_dir / "dev_group_cv_folds.csv").read_bytes())},
+            "dev_conventional_cv_folds_csv": {"sha256": compute_sha256((part_dir / "dev_conventional_cv_folds.csv").read_bytes())},
         },
     }
     (paths.manifests_dir / "kc1.partition.manifest.json").write_text(json.dumps(pm), encoding="utf-8")
@@ -137,6 +141,7 @@ def _write_minimal_runs(paths: ResearchPaths) -> None:
     (r5 / "experiment_manifest.json").write_text(
         json.dumps(
             {
+                "schema_version": "research-experiment-v1.0",
                 "run_id": "p05-test",
                 "status": "completed",
                 "holdout_status": "LOCKED_UNTIL_PHASE_11",
@@ -169,6 +174,7 @@ def _write_minimal_runs(paths: ResearchPaths) -> None:
     (r6 / "rules_manifest.json").write_text(
         json.dumps(
             {
+                "schema_version": "research-rules-run-v1.0",
                 "run_id": "p06-test",
                 "status": "completed",
                 "holdout_status": "LOCKED_UNTIL_PHASE_11",
@@ -238,6 +244,7 @@ def _write_minimal_runs(paths: ResearchPaths) -> None:
     (r7 / "effort_manifest.json").write_text(
         json.dumps(
             {
+                "schema_version": "research-effort-shap-v1.0",
                 "run_id": "p07-test",
                 "status": "completed",
                 "holdout_status": "LOCKED_UNTIL_PHASE_11",
@@ -331,7 +338,7 @@ def test_offline_rejects_holdout_leakage_tampered_bytes_duplicate_oof_and_extra_
     oof_p.write_bytes(dup_oof)
     m05_d["artifacts"]["oof_predictions.csv"] = compute_sha256(dup_oof)
     m05_p.write_text(json.dumps(m05_d), encoding="utf-8")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises((ValueError, sqlite3.IntegrityError)):
         ingest_collection("col-dup", "p05-test", "p06-test", "p07-test", None, paths=paths, db_path=db_path, verify_upstream_md5=False)
 
     oof_p.write_bytes(orig_oof)
@@ -355,6 +362,133 @@ def test_offline_rejects_holdout_leakage_tampered_bytes_duplicate_oof_and_extra_
     m07_p.write_text(json.dumps(m07_d), encoding="utf-8")
     with pytest.raises(ValueError, match="source_oof_run_id"):
         ingest_collection("col-link", "p05-test", "p06-test", "p07-test", None, paths=paths, db_path=db_path, verify_upstream_md5=False)
+
+
+def test_phase09_1_safe_rebuild_mid_tx_rollback_and_integrity_checks(tmp_path: Path) -> None:
+    paths = ResearchPaths(root=tmp_path / "research")
+    _write_arff_and_partitions(paths)
+    _write_minimal_runs(paths)
+    db_path = tmp_path / "wh_safe.sqlite3"
+    ingest_collection("col-1", "p05-test", "p06-test", "p07-test", None, paths=paths, db_path=db_path, verify_upstream_md5=False)
+    orig_digest = compute_sha256(db_path.read_bytes())
+
+    # 1. Failed rebuild with missing Phase 05 preserves original DB untouched
+    with pytest.raises(FileNotFoundError):
+        cli_main(
+            [
+                "--research-root", str(paths.root), "warehouse", "rebuild",
+                "--collection-id", "col-1", "--phase05-run", "missing-p05",
+                "--phase06-run", "p06-test", "--phase07-run", "p07-test",
+                "--phase08-run", "none", "--db-path", str(db_path), "--replace", "--skip-md5",
+            ]
+        )
+    assert db_path.exists()
+    assert compute_sha256(db_path.read_bytes()) == orig_digest
+
+    # 2. Mid-transaction error rolls back cleanly and preserves existing collection
+    with pytest.raises(RuntimeError, match="Injected mid-transaction"):
+        ingest_collection("col-2", "p05-test", "p06-test", "p07-test", None, paths=paths, db_path=db_path, verify_upstream_md5=False, _inject_mid_tx_error=True)
+    assert verify_warehouse_collection("col-1", db_path=db_path, paths=paths)["verified"] is True
+
+    # 3. Deleting OOF rows detected by verify AND repeat ingest
+    db_dmg = tmp_path / "wh_dmg.sqlite3"
+    db_dmg.write_bytes(db_path.read_bytes())
+    rw = sqlite3.connect(str(db_dmg))
+    rw.execute("DELETE FROM fact_oof_predictions")
+    rw.commit()
+    rw.close()
+    with pytest.raises(AssertionError, match="row count mismatch"):
+        verify_warehouse_collection("col-1", db_path=db_dmg, paths=paths)
+    with pytest.raises(ValueError, match="damaged/corrupted"):
+        ingest_collection("col-1", "p05-test", "p06-test", "p07-test", None, paths=paths, db_path=db_dmg, verify_upstream_md5=False)
+
+    # 4. Same-count value change detected by logical content digest
+    db_val = tmp_path / "wh_val.sqlite3"
+    db_val.write_bytes(db_path.read_bytes())
+    rw2 = sqlite3.connect(str(db_val))
+    rw2.execute("UPDATE fact_oof_predictions SET positive_score = 0.12345 WHERE row_id = 'kc1:v1:row:000001'")
+    rw2.commit()
+    rw2.close()
+    with pytest.raises(AssertionError, match="logical content digest mismatch"):
+        verify_warehouse_collection("col-1", db_path=db_val, paths=paths)
+
+    # 5. Incompatible existing DB refused before any write
+    bad_db = tmp_path / "bad.sqlite3"
+    cb = sqlite3.connect(str(bad_db))
+    cb.execute("CREATE TABLE schema_metadata (schema_version TEXT PRIMARY KEY)")
+    cb.execute("INSERT INTO schema_metadata VALUES ('old-v0')")
+    cb.commit()
+    cb.close()
+    with pytest.raises(ValueError, match="non-warehouse SQLite database|Incompatible"):
+        ingest_collection("col-bad", "p05-test", "p06-test", "p07-test", None, paths=paths, db_path=bad_db, verify_upstream_md5=False)
+
+    # 6. Safe rebuild into fresh path succeeds
+    rebuilt = rebuild_warehouse_collection("col-rebuilt", "p05-test", "p06-test", "p07-test", None, paths=paths, verify_upstream_md5=False)
+    assert rebuilt["verification"]["verified"] is True
+
+
+def test_phase09_1_semantic_validation_rejects_bad_fold_target_schema_and_curve(tmp_path: Path) -> None:
+    # A. Wrong OOF fold (0 -> 7)
+    p_a = ResearchPaths(root=tmp_path / "pa" / "research")
+    _write_arff_and_partitions(p_a)
+    _write_minimal_runs(p_a)
+    oof_p = p_a.runs_dir / "p05-test" / "oof_predictions.csv"
+    txt = oof_p.read_text(encoding="utf-8").replace(",0,M5_RandomForest,", ",7,M5_RandomForest,", 1).encode("utf-8")
+    oof_p.write_bytes(txt)
+    m5p = p_a.runs_dir / "p05-test" / "experiment_manifest.json"
+    m5 = json.loads(m5p.read_text(encoding="utf-8"))
+    m5["artifacts"]["oof_predictions.csv"] = compute_sha256(txt)
+    m5p.write_text(json.dumps(m5), encoding="utf-8")
+    with pytest.raises(ValueError, match="fold mismatch"):
+        ingest_collection("ca", "p05-test", "p06-test", "p07-test", None, paths=p_a, db_path=tmp_path / "ca.sqlite3", verify_upstream_md5=False)
+
+    # B. Wrong OOF true_target (1 -> 0)
+    p_b = ResearchPaths(root=tmp_path / "pb" / "research")
+    _write_arff_and_partitions(p_b)
+    _write_minimal_runs(p_b)
+    oof_pb = p_b.runs_dir / "p05-test" / "oof_predictions.csv"
+    txt_b = oof_pb.read_text(encoding="utf-8").replace(",group_cv,1,1,0.9,", ",group_cv,0,1,0.9,", 1).encode("utf-8")
+    oof_pb.write_bytes(txt_b)
+    m5pb = p_b.runs_dir / "p05-test" / "experiment_manifest.json"
+    m5b = json.loads(m5pb.read_text(encoding="utf-8"))
+    m5b["artifacts"]["oof_predictions.csv"] = compute_sha256(txt_b)
+    m5pb.write_text(json.dumps(m5b), encoding="utf-8")
+    with pytest.raises(ValueError, match="true_target mismatch"):
+        ingest_collection("cb", "p05-test", "p06-test", "p07-test", None, paths=p_b, db_path=tmp_path / "cb.sqlite3", verify_upstream_md5=False)
+
+    # C. Unsupported Phase 05 schema_version
+    p_c = ResearchPaths(root=tmp_path / "pc" / "research")
+    _write_arff_and_partitions(p_c)
+    _write_minimal_runs(p_c)
+    m5pc = p_c.runs_dir / "p05-test" / "experiment_manifest.json"
+    m5c = json.loads(m5pc.read_text(encoding="utf-8"))
+    m5c["schema_version"] = "unsupported-v99"
+    m5pc.write_text(json.dumps(m5c), encoding="utf-8")
+    with pytest.raises(ValueError, match="unsupported schema_version"):
+        ingest_collection("cc", "p05-test", "p06-test", "p07-test", None, paths=p_c, db_path=tmp_path / "cc.sqlite3", verify_upstream_md5=False)
+
+    # D. Stale primary_split group_id without updating partition digest
+    p_d = ResearchPaths(root=tmp_path / "pd" / "research")
+    _write_arff_and_partitions(p_d)
+    _write_minimal_runs(p_d)
+    psp = p_d.interim_dataset_dir("kc1") / "partitions" / "primary_split.csv"
+    psp.write_text(psp.read_text(encoding="utf-8").replace(",g1,development", ",g999,development", 1), encoding="utf-8")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        ingest_collection("cd", "p05-test", "p06-test", "p07-test", None, paths=p_d, db_path=tmp_path / "cd.sqlite3", verify_upstream_md5=False)
+
+    # E. Tampered random_baseline curve at 0.20 (1.0 -> 0.0)
+    p_e = ResearchPaths(root=tmp_path / "pe" / "research")
+    _write_arff_and_partitions(p_e)
+    _write_minimal_runs(p_e)
+    cp = p_e.runs_dir / "p07-test" / "recall_vs_loc_curve.csv"
+    cb = cp.read_text(encoding="utf-8").replace("kc1,random_baseline,0.2,1.0,0.0,", "kc1,random_baseline,0.2,0.0,0.0,", 1).encode("utf-8")
+    cp.write_bytes(cb)
+    m7pe = p_e.runs_dir / "p07-test" / "effort_manifest.json"
+    m7e = json.loads(m7pe.read_text(encoding="utf-8"))
+    m7e["artifacts"]["recall_vs_loc_curve.csv"] = compute_sha256(cb)
+    m7pe.write_text(json.dumps(m7e), encoding="utf-8")
+    with pytest.raises(ValueError, match="Pre-pub random curve check failed"):
+        ingest_collection("ce", "p05-test", "p06-test", "p07-test", None, paths=p_e, db_path=tmp_path / "ce.sqlite3", verify_upstream_md5=False)
 
 
 def test_real_warehouse_dev_v1_if_present() -> None:

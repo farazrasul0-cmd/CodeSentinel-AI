@@ -61,3 +61,7 @@ Replaced interpolated effort curves and the diagonal random baseline in `effort.
 ## Phase 09 · 23 December 2026
 
 Built the separate gitignored SQLite analytical warehouse (`research-warehouse-v1.0`, `research/warehouse/research_warehouse.sqlite3`) and mounted the read-only FastAPI research router under `/api/v1/research/...`. Collection `dev-v1` atomically ingests `phase05-dev-v2`, `phase06-dev`, `phase07-dev-v2`, and `phase08-dev-v2` after byte-level SHA-256 verification and 101-budget effort recomputation, keeping `final_holdout_LOCKED` excluded everywhere and leaving existing scanner, benchmark, scorecard, and export routes unchanged.
+
+## Phase 09.1 · 23 December 2026
+
+Hardened `warehouse.py` and `__main__.py` to eliminate pre-validation unlinking, enforce `logical_content_sha256` verification on `verify` and `noop`, verify all partition CSVs and in-memory bytes, validate OOF folds/targets/confusion counts and all 101 deterministic/random effort curves, fix `audit_repeated_group_rows` (`1,094` KC1, `2,730` JM1), add typed Pydantic response models in `backend/app/schemas/research.py`, and commit `warehouse reconcile`.

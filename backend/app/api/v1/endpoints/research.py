@@ -10,6 +10,19 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.schemas.research import (
+    ClassificationCurvesResponse,
+    ClustersResponse,
+    CollectionsListResponse,
+    EffortResponse,
+    ExplanationsResponse,
+    ModelComparisonResponse,
+    ModelFoldsResponse,
+    OofPredictionsResponse,
+    ProvenanceResponse,
+    RulesResponse,
+)
+
 EXPECTED_SCHEMA_VERSION = "research-warehouse-v1.0"
 ALLOWED_PROTOCOLS = frozenset({"group_cv", "conventional_cv"})
 ALLOWED_MODEL_SORT = frozenset(
@@ -133,7 +146,7 @@ def _validate_protocol_filter(protocol_id: str | None) -> str | None:
     return protocol_id
 
 
-@router.get("/collections")
+@router.get("/collections", response_model=CollectionsListResponse)
 def list_collections(
     db_path: Path = Depends(get_research_db_path),
 ) -> dict[str, Any]:
@@ -177,7 +190,7 @@ def list_collections(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/provenance")
+@router.get("/collections/{collection_id}/provenance", response_model=ProvenanceResponse)
 def get_collection_provenance(
     collection_id: str,
     db_path: Path = Depends(get_research_db_path),
@@ -201,7 +214,7 @@ def get_collection_provenance(
                       dev_group_count, holdout_locked_row_count,
                       partition_manifest_git_sha256, partition_manifest_disk_sha256,
                       protocol_sha256, audit_missing_cells, audit_repeated_group_rows,
-                      audit_conflicting_groups
+                      audit_conflicting_groups, audit_availability_reason
                FROM dim_datasets
                WHERE collection_id = ?
                ORDER BY dataset_id ASC""",
@@ -237,7 +250,7 @@ def get_collection_provenance(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/models/comparison")
+@router.get("/collections/{collection_id}/models/comparison", response_model=ModelComparisonResponse)
 def get_model_comparison(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
@@ -318,7 +331,7 @@ def get_model_comparison(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/models/folds")
+@router.get("/collections/{collection_id}/models/folds", response_model=ModelFoldsResponse)
 def get_model_folds(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
@@ -378,7 +391,7 @@ def get_model_folds(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/models/curves")
+@router.get("/collections/{collection_id}/models/curves", response_model=ClassificationCurvesResponse)
 def get_classification_curves(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
@@ -437,7 +450,7 @@ def get_classification_curves(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/models/oof")
+@router.get("/collections/{collection_id}/models/oof", response_model=OofPredictionsResponse)
 def get_oof_predictions(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
@@ -499,7 +512,7 @@ def get_oof_predictions(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/rules")
+@router.get("/collections/{collection_id}/rules", response_model=RulesResponse)
 def get_rules(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
@@ -607,7 +620,7 @@ def get_rules(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/effort")
+@router.get("/collections/{collection_id}/effort", response_model=EffortResponse)
 def get_effort(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
@@ -705,7 +718,7 @@ def get_effort(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/explanations")
+@router.get("/collections/{collection_id}/explanations", response_model=ExplanationsResponse)
 def get_explanations(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
@@ -766,7 +779,7 @@ def get_explanations(
         conn.close()
 
 
-@router.get("/collections/{collection_id}/clusters")
+@router.get("/collections/{collection_id}/clusters", response_model=ClustersResponse)
 def get_clusters(
     collection_id: str,
     dataset_id: str | None = Query(default=None),
