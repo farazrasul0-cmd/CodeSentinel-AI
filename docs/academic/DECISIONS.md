@@ -69,3 +69,7 @@ Hardened `warehouse.py` and `__main__.py` to eliminate pre-validation unlinking,
 ## Phase 09.2 · 23 December 2026
 
 Bumped the warehouse contract to `research-warehouse-v1.1` (rejecting both earlier `v1.0` layouts), expanded `COLLECTION_SCOPED_TABLES` to cover all 32 collection-scoped tables in one shared integrity check, refused `rebuild --replace` when unrelated collections exist, bound Phase 05 `protocol_sha256` to the frozen partition manifests, and restored all 36 derived Source-SQL-API checks in `reconcile.py`.
+
+## Phase 10 · 24 December 2026
+
+Built the interactive Web Data Mining Research Dashboard in React/TypeScript/TanStack Query/Recharts (`ResearchDashboard.tsx` and 6 modular views) consuming the read-only `research-warehouse-v1.1` FastAPI endpoints. Enforced client-side `research-warehouse-v1.1` and `development_only` boundary validation, `AbortSignal` cancellation, `500`-row pagination clamping, `0` vs. `null` distinction, CSV/JSON provenance exports, and strict separation from the 9-feature Scanner and Fixture Demo (`AcademicBenchmarksViewer`). Final holdout remains locked until Phase 11.
