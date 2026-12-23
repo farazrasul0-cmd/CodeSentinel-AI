@@ -1,6 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  BarChart3,
   BookOpen,
   FileCode,
   FlaskConical,
@@ -13,15 +15,28 @@ import {
 import { QualityOverviewDashboard } from "../features/quality-overview/QualityOverviewDashboard";
 import { RepositoryOnboarding } from "../features/repository-onboarding/RepositoryOnboarding";
 import { AcademicBenchmarksViewer } from "../features/benchmarks/AcademicBenchmarksViewer";
+import { ResearchDashboard } from "../features/research/ResearchDashboard";
 import { DEMO_REPORTS } from "../shared/data/demoReports";
 import { api } from "../shared/api/client";
 import { AnalysisJob, AnalysisReport } from "../shared/types";
 
-type ActiveTab = "scanner" | "scorecard" | "benchmarks";
+type ActiveTab = "scanner" | "scorecard" | "research" | "benchmarks";
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("scanner");
   const [activeReport, setActiveReport] = useState<AnalysisReport | null>(null);
+  const queryClient = useMemo(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            staleTime: 30_000,
+            refetchOnWindowFocus: false,
+          },
+        },
+      }),
+    []
+  );
 
   const handleAnalysisComplete = async (job: AnalysisJob) => {
     try {
@@ -47,6 +62,7 @@ export const App: React.FC = () => {
   };
 
   return (
+    <QueryClientProvider client={queryClient}>
     <div className="min-h-screen flex flex-col bg-[#0b0f19] text-gray-100 font-sans selection:bg-pink-500 selection:text-white">
       {/* Top Navbar */}
       <header className="fixed top-0 left-0 right-0 z-50 backdrop-blur-xl border-b transition-all duration-300 bg-gray-950/90 border-gray-800 shadow-xl">
@@ -78,7 +94,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* Functional Navigation Tabs */}
-          <nav className="flex items-center space-x-1 sm:space-x-2">
+          <nav className="flex items-center space-x-1 sm:space-x-2 overflow-x-auto">
             {/* Scanner Tab */}
             <button
               type="button"
@@ -107,7 +123,21 @@ export const App: React.FC = () => {
               <span>Live Scorecard</span>
             </button>
 
-            {/* Academic Benchmarks Tab */}
+            {/* Research Dashboard Tab */}
+            <button
+              type="button"
+              onClick={() => setActiveTab("research")}
+              className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
+                activeTab === "research"
+                  ? "bg-white/10 text-white shadow-sm"
+                  : "text-gray-300 hover:text-white hover:bg-white/5"
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Research</span>
+            </button>
+
+            {/* Fixture Demo Tab */}
             <button
               type="button"
               onClick={() => setActiveTab("benchmarks")}
@@ -117,8 +147,8 @@ export const App: React.FC = () => {
                   : "text-gray-300 hover:text-white hover:bg-white/5"
               }`}
             >
-              <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden md:inline">Fixture</span> Benchmarks
+              <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+              <span>Fixture Demo</span>
             </button>
 
             {/* GitHub External Link */}
@@ -144,6 +174,8 @@ export const App: React.FC = () => {
             onOpenBenchmarks={() => setActiveTab("benchmarks")}
           />
         )}
+
+        {activeTab === "research" && <ResearchDashboard />}
 
         {activeTab === "benchmarks" && (
           <AcademicBenchmarksViewer onBack={() => setActiveTab("scanner")} />
@@ -254,5 +286,6 @@ export const App: React.FC = () => {
         </div>
       </footer>
     </div>
+    </QueryClientProvider>
   );
 };
