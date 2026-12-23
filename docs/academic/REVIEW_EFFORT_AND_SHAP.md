@@ -1,7 +1,7 @@
 # Review Effort & TreeSHAP Explanations · Phase 07
 
 **Config:** `research/configs/effort_v1.json` (`1.0.0`)  
-**Run ID:** `phase07-dev` (Source OOF: `phase05-dev-v2`, `M5_RandomForest`, `group_cv`)  
+**Run ID:** `phase07-dev-v2` (supersedes `phase07-dev` for whole-module step curves at 0%–100% LOC; reuses verified `phase07-dev` TreeSHAP artifacts; Source OOF: `phase05-dev-v2`, `M5_RandomForest`, `group_cv`)  
 **Scope:** 10 group-aware development folds for KC1 (`1,687` rows, `34,456.1` LOC, `261` defective modules) and JM1 (`8,707` rows, `370,081.1` LOC, `1,684` defective modules). `final_holdout_LOCKED` untouched.
 
 ## 1. Frozen Review-Effort Rules

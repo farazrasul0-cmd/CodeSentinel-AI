@@ -233,13 +233,11 @@ def run_kmeans_sweep(
     valid_k_candidates = [
         rec for rec in per_k_records if rec["all_seeds_valid"] and rec["mean_silhouette"] is not None
     ]
-    if not valid_k_candidates:
-        valid_k_candidates = [rec for rec in per_k_records if rec["mean_silhouette"] is not None]
 
     selected_k_rec: dict[str, Any] | None = None
     selected_seed: int | None = None
     selected_labels: np.ndarray | None = None
-    selection_reason = "no_valid_kmeans_solution"
+    selection_reason = "no_k_with_all_seeds_valid"
 
     if valid_k_candidates:
         valid_k_candidates.sort(
@@ -565,6 +563,7 @@ def run_clustering_experiment(
     paths: ResearchPaths | None = None,
     config_path: Path | None = None,
     verify_upstream_md5: bool = True,
+    supersedes_run_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute Phase 08 K-means and DBSCAN clustering on development-only data."""
     resolved = paths or ResearchPaths.default()
@@ -709,16 +708,29 @@ def run_clustering_experiment(
         if compute_sha256(mem_path.read_bytes()) != mem_sha:
             raise AssertionError(f"{ds_id}: frozen membership checksum changed before label join")
 
-        km_profiles, km_recon = profile_clusters_with_labels(
-            ds_id,
-            dev_rows,
-            group_by_row,
-            spec.expected_feature_names,
-            membership_rows,
-            label_column="kmeans_cluster",
-            method_name=f"kmeans_k{km_res['selected_k']}_s{km_res['selected_seed']}",
-        )
-        all_kmeans_profiles.extend(km_profiles)
+        if km_res["selected_labels"] is not None:
+            km_profiles, km_recon = profile_clusters_with_labels(
+                ds_id,
+                dev_rows,
+                group_by_row,
+                spec.expected_feature_names,
+                membership_rows,
+                label_column="kmeans_cluster",
+                method_name=f"kmeans_k{km_res['selected_k']}_s{km_res['selected_seed']}",
+            )
+            all_kmeans_profiles.extend(km_profiles)
+        else:
+            km_recon = {
+                "total_rows": len(dev_rows),
+                "reconciled_rows": 0,
+                "total_positives": sum(int(r.target) for r in dev_rows),
+                "reconciled_positives": 0,
+                "baseline_prevalence": (
+                    float(sum(int(r.target) for r in dev_rows) / len(dev_rows)) if dev_rows else 0.0
+                ),
+                "reconciled": False,
+                "reason": km_res["selection_reason"],
+            }
 
         db_method_tag = (
             f"dbscan_ms{db_res['selected_record']['min_samples']}_p{db_res['selected_record']['eps_percentile']}"
@@ -740,10 +752,18 @@ def run_clustering_experiment(
         )
         all_dbscan_profiles.extend(db_profiles)
 
+        part_manifest_path = resolved.manifests_dir / f"{ds_id}.partition.manifest.json"
+        part_manifest_file_sha = compute_sha256(part_manifest_path.read_bytes())
         elapsed_s = float(time.perf_counter() - t0)
         dataset_summaries[ds_id] = {
             "dataset_id": ds_id,
-            "partition_manifest_sha256": part_manifest.get("protocol_sha256"),
+            "dataset_version": spec.dataset_version,
+            "dataset_sha256": part_manifest.get("dataset_sha256"),
+            "partition_manifest_sha256": part_manifest_file_sha,
+            "protocol_sha256": part_manifest.get("protocol_sha256"),
+            "partition_artifact_sha256s": {
+                k: v["sha256"] for k, v in part_manifest.get("artifacts", {}).items()
+            },
             "n_dev_rows": len(dev_rows),
             "preprocessing": prep_summary,
             "kmeans": {
@@ -803,8 +823,10 @@ def run_clustering_experiment(
         "run_id": run_id,
         "phase": "08",
         "status": "completed",
+        "supersedes_run_id": supersedes_run_id,
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "git_revision": _git_revision(resolved.root.parent),
+        "clustering_source_sha256": compute_sha256(Path(__file__).read_bytes()),
         "config_sha256": cfg_sha,
         "environment": {
             "python_version": platform.python_version(),
@@ -825,45 +847,118 @@ def compare_deterministic_clustering_runs(
     run_dir_b: Path,
     float_tol: float = 1e-12,
 ) -> dict[str, Any]:
-    """Compare two Phase 08 clustering runs for deterministic reproducibility."""
-    m_a = json.loads((run_dir_a / "run_manifest.json").read_text(encoding="utf-8"))
-    m_b = json.loads((run_dir_b / "run_manifest.json").read_text(encoding="utf-8"))
+    """Compare two Phase 08 clustering runs with strict manifest, file-hash, and content checks."""
+    ma_path = run_dir_a / "run_manifest.json"
+    mb_path = run_dir_b / "run_manifest.json"
+    if not ma_path.exists() or not mb_path.exists():
+        raise FileNotFoundError("Missing run_manifest.json in one or both run directories")
 
-    if m_a["config_sha256"] != m_b["config_sha256"]:
+    m_a = json.loads(ma_path.read_text(encoding="utf-8"))
+    m_b = json.loads(mb_path.read_text(encoding="utf-8"))
+
+    if m_a.get("status") != "completed" or m_b.get("status") != "completed":
+        raise AssertionError("Both runs must have status == 'completed'")
+    if m_a.get("config_sha256") != m_b.get("config_sha256"):
         raise AssertionError("Config SHA-256 mismatch between runs")
 
-    table_files = sorted(
-        k for k in m_a["artifact_checksums"] if k.startswith("tables/") and k.endswith(".csv")
-    )
+    keys_a = set(m_a.get("artifact_checksums", {}).keys())
+    keys_b = set(m_b.get("artifact_checksums", {}).keys())
+    if keys_a != keys_b:
+        raise AssertionError(f"Artifact key set mismatch: {sorted(keys_a ^ keys_b)}")
+
+    datasets = sorted(m_a.get("datasets", {}).keys())
+    if datasets != sorted(m_b.get("datasets", {}).keys()):
+        raise AssertionError("Dataset key mismatch between runs")
+
+    required_keys: set[str] = {
+        "tables/kmeans_per_fit.csv",
+        "tables/kmeans_by_k.csv",
+        "tables/dbscan_grid.csv",
+        "tables/kmeans_cluster_profiles.csv",
+        "tables/dbscan_cluster_profiles.csv",
+    }
+    for ds_id in datasets:
+        required_keys.update(
+            {
+                f"{ds_id}_preprocessing.json",
+                f"tables/{ds_id}_memberships.csv",
+                f"tables/{ds_id}_pca_coords.csv",
+                f"tables/{ds_id}_k_distances.csv",
+            }
+        )
+    missing_req = required_keys - keys_a
+    if missing_req:
+        raise AssertionError(f"Missing required artifact keys: {sorted(missing_req)}")
+
+    # Recompute actual file SHA-256 against each manifest's declared checksums
+    for label, rdir, man in (("run_a", run_dir_a, m_a), ("run_b", run_dir_b, m_b)):
+        for rel, expected_sha in sorted(man["artifact_checksums"].items()):
+            fpath = rdir / rel
+            if not fpath.is_file():
+                raise FileNotFoundError(f"{label} missing declared artifact: {rel}")
+            actual_sha = compute_sha256(fpath.read_bytes())
+            if actual_sha != expected_sha:
+                raise AssertionError(
+                    f"{label} checksum mismatch for {rel}: {actual_sha} != {expected_sha}"
+                )
+
+    # Compare preprocessing JSONs
+    for ds_id in datasets:
+        pa = json.loads((run_dir_a / f"{ds_id}_preprocessing.json").read_text(encoding="utf-8"))
+        pb = json.loads((run_dir_b / f"{ds_id}_preprocessing.json").read_text(encoding="utf-8"))
+        if pa != pb:
+            raise AssertionError(f"Preprocessing JSON mismatch for {ds_id}")
+
+    table_files = sorted(k for k in keys_a if k.startswith("tables/") and k.endswith(".csv"))
     max_float_diff = 0.0
     exact_hash_matches: list[str] = []
     numeric_tol_matches: list[str] = []
+    partition_ari_checks: dict[str, dict[str, float]] = {}
 
     for rel in table_files:
         pa = run_dir_a / rel
         pb = run_dir_b / rel
         if m_a["artifact_checksums"][rel] == m_b["artifact_checksums"][rel]:
             exact_hash_matches.append(rel)
-            continue
-        dfa = pd.read_csv(pa)
-        dfb = pd.read_csv(pb)
+        else:
+            numeric_tol_matches.append(rel)
+
+        dfa = pd.read_csv(pa, float_precision="round_trip")
+        dfb = pd.read_csv(pb, float_precision="round_trip")
         if list(dfa.columns) != list(dfb.columns) or len(dfa) != len(dfb):
             raise AssertionError(f"Schema/row mismatch in {rel}")
         for col in dfa.columns:
-            if pd.api.types.is_bool_dtype(dfa[col]):
-                if not dfa[col].equals(dfb[col]):
-                    raise AssertionError(f"Boolean column mismatch in {rel}:{col}")
-            elif pd.api.types.is_numeric_dtype(dfa[col]):
-                a_vals = dfa[col].fillna(0.0).to_numpy(dtype=np.float64)
-                b_vals = dfb[col].fillna(0.0).to_numpy(dtype=np.float64)
-                diff = float(np.nanmax(np.abs(a_vals - b_vals))) if len(a_vals) > 0 else 0.0
-                max_float_diff = max(max_float_diff, diff)
-                if not np.allclose(a_vals, b_vals, rtol=float_tol, atol=float_tol):
-                    raise AssertionError(f"Float diff {diff} exceeds tol={float_tol} in {rel}:{col}")
+            na_a = dfa[col].isna()
+            na_b = dfb[col].isna()
+            if not na_a.equals(na_b):
+                raise AssertionError(f"Missing-value mask mismatch in {rel}:{col}")
+            valid = ~na_a
+            if pd.api.types.is_bool_dtype(dfa[col]) or pd.api.types.is_integer_dtype(dfa[col]):
+                if not dfa[col][valid].equals(dfb[col][valid]):
+                    raise AssertionError(f"Exact bool/int mismatch in {rel}:{col}")
+            elif pd.api.types.is_float_dtype(dfa[col]):
+                a_vals = dfa[col][valid].to_numpy(dtype=np.float64)
+                b_vals = dfb[col][valid].to_numpy(dtype=np.float64)
+                if len(a_vals) > 0:
+                    diff = float(np.max(np.abs(a_vals - b_vals)))
+                    max_float_diff = max(max_float_diff, diff)
+                    if not np.allclose(a_vals, b_vals, rtol=float_tol, atol=float_tol):
+                        raise AssertionError(f"Float diff {diff} exceeds tol={float_tol} in {rel}:{col}")
             else:
-                if not dfa[col].fillna("").equals(dfb[col].fillna("")):
+                if not dfa[col].fillna("__NULL__").equals(dfb[col].fillna("__NULL__")):
                     raise AssertionError(f"String column mismatch in {rel}:{col}")
-        numeric_tol_matches.append(rel)
+
+    # Partition equivalence independent of cluster ID permutations
+    for ds_id in datasets:
+        ma_df = pd.read_csv(run_dir_a / f"tables/{ds_id}_memberships.csv")
+        mb_df = pd.read_csv(run_dir_b / f"tables/{ds_id}_memberships.csv")
+        if not ma_df["row_id"].equals(mb_df["row_id"]):
+            raise AssertionError(f"{ds_id} membership row_id order mismatch")
+        km_ari = float(adjusted_rand_score(ma_df["kmeans_cluster"], mb_df["kmeans_cluster"]))
+        db_ari = float(adjusted_rand_score(ma_df["dbscan_cluster"], mb_df["dbscan_cluster"]))
+        if km_ari < 1.0 - 1e-12 or db_ari < 1.0 - 1e-12:
+            raise AssertionError(f"{ds_id} partition ARI < 1.0: km={km_ari}, db={db_ari}")
+        partition_ari_checks[ds_id] = {"kmeans_ari": km_ari, "dbscan_ari": db_ari}
 
     return {
         "deterministic": True,
@@ -871,4 +966,5 @@ def compare_deterministic_clustering_runs(
         "max_float_diff": max_float_diff,
         "exact_hash_matches": len(exact_hash_matches),
         "numeric_tol_matches": len(numeric_tol_matches),
+        "partition_ari_checks": partition_ari_checks,
     }

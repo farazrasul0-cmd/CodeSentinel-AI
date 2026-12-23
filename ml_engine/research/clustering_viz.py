@@ -184,9 +184,15 @@ def generate_phase08_figures(run_dir: Path, figures_dir: Path) -> list[Path]:
     )
 
     # 5. Cluster defect prevalence profiles
-    km_prof = pd.read_csv(tables_dir / "kmeans_cluster_profiles.csv")
-    db_prof = pd.read_csv(tables_dir / "dbscan_cluster_profiles.csv")
-    combined_prof = pd.concat([km_prof, db_prof], ignore_index=True)
+    prof_frames: list[pd.DataFrame] = []
+    if (tables_dir / "kmeans_cluster_profiles.csv").exists():
+        prof_frames.append(pd.read_csv(tables_dir / "kmeans_cluster_profiles.csv"))
+    if (tables_dir / "dbscan_cluster_profiles.csv").exists():
+        prof_frames.append(pd.read_csv(tables_dir / "dbscan_cluster_profiles.csv"))
+    if prof_frames:
+        combined_prof = pd.concat(prof_frames, ignore_index=True)
+    else:
+        combined_prof = pd.DataFrame(columns=["dataset_id", "method", "cluster_id", "is_noise", "row_count", "defect_prevalence", "project_baseline_prevalence"])
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
     for ax, ds_id in zip(axes, ["kc1", "jm1"], strict=True):

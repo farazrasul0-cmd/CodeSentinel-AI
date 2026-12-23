@@ -45,7 +45,7 @@ def generate_phase07_figures(run_dir: Path, out_dir: Path) -> list[Path]:
         sub = curve_df[curve_df["dataset_id"] == ds]
         for pol, (lbl, col, ls) in labels.items():
             p_sub = sub[sub["policy"] == pol].sort_values("loc_fraction")
-            ax.plot(p_sub["loc_fraction"] * 100.0, p_sub["mean_recall"] * 100.0, label=lbl, color=col, linestyle=ls, linewidth=1.8)
+            ax.step(p_sub["loc_fraction"] * 100.0, p_sub["mean_recall"] * 100.0, where="post", label=lbl, color=col, linestyle=ls, linewidth=1.8)
         ax.axvline(20.0, color="#111827", linestyle="--", linewidth=1.1, label="20% LOC budget")
         ax.set_xlabel("Inspected LOC (%)")
         ax.set_title(f"{ds.upper()} · Defective-Module Recall vs. LOC")
