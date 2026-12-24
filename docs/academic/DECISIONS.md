@@ -85,3 +85,7 @@ Committed the immutable pre-evaluation freeze (`192853d5b3e14f03b579079d2c6a6e97
 ## Phase 11.1 · 24 December 2026
 
 Audited the existing `phase11-final-v1` CSVs (`a6a6c12b...`), logs (`task-1857`, `1868`, `1875`, `1880`, `1884`), and freeze digests (`fb96f0e0...` CRLF vs. `706e34b4...` Git LF) without rerunning evaluation or touching raw holdout data. Documented the four-attempt chronology and unretained same-workspace replay honestly, hardened `final_eval.py` (fail-closed guard, artifact-only `verify_final_run`, 10-CSV `reproduce_final_run`) and `final_warehouse.py` (refuse DB overwrite), and refined the development/final dashboard indicators and selected-model handling.
+
+## Phase 12 · 24 December 2026
+
+Fixed UTF-8 BOM (`utf-8-sig`) receipt reading in `verify_final_run`, verified `CodeSentinel-Phase11.1-Check.py` and artifact-only `finalize-verify` on `phase11-final-v1`, generated deterministic tables and figures under `docs/academic/handoff/`, produced the student README, report outline, claim index, offline demo guide, and 5-minute walkthrough/Q&A, and verified an isolated offline app launch. Kept submission readiness at **HOLD** pending student confirmation of prior-work reuse and AI disclosure with Prof. Li.
