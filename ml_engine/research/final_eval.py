@@ -876,7 +876,7 @@ def _evaluate_single_project(
                 "test_support": te_stats["joint_support"],
                 "test_confidence": te_stats["confidence"],
                 "test_lift": te_stats["lift"],
-                "test_largest_group_frac": te_stats["largest_group_frac"],
+                "test_largest_group_frac": te_stats["largest_group_fraction"],
                 "test_undefined_reason": te_stats["undefined_reason"],
             }
         )
