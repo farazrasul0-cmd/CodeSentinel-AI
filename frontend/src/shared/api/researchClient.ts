@@ -4,6 +4,7 @@ import {
   CollectionsListResponse,
   EffortResponse,
   ExplanationsResponse,
+  FinalTestSummaryResponse,
   ModelComparisonResponse,
   ModelFoldsResponse,
   OofPredictionsResponse,
@@ -13,6 +14,7 @@ import {
 } from "../types/research";
 
 export const EXPECTED_WAREHOUSE_SCHEMA_VERSION = "research-warehouse-v1.1";
+export const EXPECTED_FINAL_SCHEMA_VERSION = "final-test-warehouse-v1.0";
 
 export type ResearchErrorCode =
   | "WAREHOUSE_UNAVAILABLE"
@@ -586,6 +588,34 @@ export const researchApi = {
         );
       }
     }
+    return data;
+  },
+
+  async getFinalSummary(
+    datasetId: string,
+    signal?: AbortSignal
+  ): Promise<FinalTestSummaryResponse> {
+    const params = new URLSearchParams({ dataset_id: datasetId });
+    const data = await fetchResearchJson<FinalTestSummaryResponse>(
+      `${BASE}/final/summary?${params.toString()}`,
+      signal
+    );
+    if (data.schema_version !== EXPECTED_FINAL_SCHEMA_VERSION) {
+      throw new ResearchApiError(
+        "WAREHOUSE_UNAVAILABLE",
+        `Incompatible final warehouse schema '${String(data.schema_version)}'; expected '${EXPECTED_FINAL_SCHEMA_VERSION}'`
+      );
+    }
+    if (data.evidence_scope !== "final_holdout" || data.run_meta?.status !== "completed") {
+      throw new ResearchApiError("VALIDATION_ERROR", "Final test summary must be completed with evidence_scope='final_holdout'");
+    }
+    if (data.dataset_id !== datasetId) {
+      throw new ResearchApiError("VALIDATION_ERROR", `final/summary: expected dataset_id='${datasetId}', got '${data.dataset_id}'`);
+    }
+    assertDatasetRowsMatch(data.models, datasetId, "final/summary.models");
+    assertDatasetRowsMatch(data.rules, datasetId, "final/summary.rules");
+    assertDatasetRowsMatch(data.effort_summaries, datasetId, "final/summary.effort_summaries");
+    assertDatasetRowsMatch(data.bootstrap, datasetId, "final/summary.bootstrap");
     return data;
   },
 };

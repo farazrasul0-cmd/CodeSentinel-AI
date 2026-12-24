@@ -9,6 +9,7 @@ import { ModelComparisonView } from "./components/ModelComparisonView";
 import { AssociationRulesView } from "./components/AssociationRulesView";
 import { ExplanationsView } from "./components/ExplanationsView";
 import { ClusteringView } from "./components/ClusteringView";
+import { FinalTestView } from "./components/FinalTestView";
 
 export type ResearchSection =
   | "effort"
@@ -16,7 +17,8 @@ export type ResearchSection =
   | "models"
   | "rules"
   | "explanations"
-  | "clustering";
+  | "clustering"
+  | "final-test";
 
 const SECTION_TABS: { id: ResearchSection; label: string }[] = [
   { id: "effort", label: "Review Effort (20% LOC)" },
@@ -25,6 +27,7 @@ const SECTION_TABS: { id: ResearchSection; label: string }[] = [
   { id: "rules", label: "Association Rules" },
   { id: "explanations", label: "TreeSHAP Explanations" },
   { id: "clustering", label: "Exploratory Clustering" },
+  { id: "final-test", label: "Final Test (Phase 11)" },
 ];
 
 export const ResearchDashboard: React.FC = () => {
@@ -124,6 +127,13 @@ export const ResearchDashboard: React.FC = () => {
     retry: false,
   });
 
+  const finalTestQuery = useQuery({
+    queryKey: ["research", "final-summary", effectiveDatasetId],
+    queryFn: ({ signal }) => researchApi.getFinalSummary(effectiveDatasetId, signal),
+    enabled: Boolean(effectiveDatasetId && activeSection === "final-test"),
+    retry: false,
+  });
+
   const renderErrorState = (err: unknown, onRetry: () => void) => {
     const isResearchErr = err instanceof ResearchApiError;
     const message = err instanceof Error ? err.message : "Failed to load research data";
@@ -194,19 +204,28 @@ export const ResearchDashboard: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                <Database className="w-3 h-3" />
-                development_only
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                <Lock className="w-3 h-3" />
-                final_holdout_LOCKED
-              </span>
-              {activeDatasetMeta && (
-                <span className="text-gray-300">
-                  v{activeDatasetMeta.dataset_version} · {formatCount(activeDatasetMeta.dev_row_count)} dev rows ·{" "}
-                  {formatCount(activeDatasetMeta.dev_positive_count)} defective
+              {activeSection === "final-test" ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                  <Database className="w-3 h-3" />
+                  final_holdout (Phase 11 Evaluated)
                 </span>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    <Database className="w-3 h-3" />
+                    development_only
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    <Lock className="w-3 h-3" />
+                    final_holdout_LOCKED
+                  </span>
+                  {activeDatasetMeta && (
+                    <span className="text-gray-300">
+                      v{activeDatasetMeta.dataset_version} · {formatCount(activeDatasetMeta.dev_row_count)} dev rows ·{" "}
+                      {formatCount(activeDatasetMeta.dev_positive_count)} defective
+                    </span>
+                  )}
+                </>
               )}
             </div>
             <h1 className="text-base sm:text-lg font-bold text-white leading-snug">
@@ -380,6 +399,22 @@ export const ResearchDashboard: React.FC = () => {
             datasetId={effectiveDatasetId}
             data={clustersQuery.data}
             isFetching={clustersQuery.isFetching}
+          />
+        ) : null
+      )}
+
+      {activeSection === "final-test" && (
+        finalTestQuery.isLoading ? (
+          <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-xs text-gray-300" role="status">
+            Loading Phase 11 final test results…
+          </div>
+        ) : finalTestQuery.isError ? (
+          renderErrorState(finalTestQuery.error, () => void finalTestQuery.refetch())
+        ) : finalTestQuery.data ? (
+          <FinalTestView
+            datasetId={effectiveDatasetId}
+            data={finalTestQuery.data}
+            isFetching={finalTestQuery.isFetching}
           />
         ) : null
       )}

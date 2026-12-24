@@ -7,6 +7,7 @@ import { DataQualityView } from "../features/research/components/DataQualityView
 import { EffortView } from "../features/research/components/EffortView";
 import { ExplanationsView } from "../features/research/components/ExplanationsView";
 import { ClusteringView } from "../features/research/components/ClusteringView";
+import { FinalTestView } from "../features/research/components/FinalTestView";
 import {
   buildEffortConclusion,
   buildResearchCsv,
@@ -21,6 +22,7 @@ import {
   ClustersResponse,
   EffortResponse,
   ExplanationsResponse,
+  FinalTestSummaryResponse,
   ProvenanceResponse,
   RulesResponse,
 } from "../shared/types/research";
@@ -703,5 +705,140 @@ describe("Research views & Fixture Demo separation", () => {
       <ExplanationsView collectionId="dev-v1" datasetId="kc1" data={partialShap} />
     );
     expect(shapHtml).toContain("Unavailable for KC1 in this collection.");
+  });
+
+  it("validates getFinalSummary dataset match and renders FinalTestView", async () => {
+    const mockFinalPayload: FinalTestSummaryResponse = {
+      schema_version: "final-test-warehouse-v1.0",
+      evidence_scope: "final_holdout",
+      dataset_id: "kc1",
+      run_meta: {
+        run_id: "phase11-final-v1",
+        schema_version: "final-test-warehouse-v1.0",
+        status: "completed",
+        evidence_scope: "final_holdout",
+        freeze_sha256: "fb96f0e0",
+        freeze_git_commit: "192853d5",
+        manifest_sha256: "abc123",
+        created_at_utc: "2026-12-24T00:00:00Z",
+      },
+      models: [
+        {
+          run_id: "phase11-final-v1",
+          dataset_id: "kc1",
+          model_id: "M5_RandomForest",
+          display_name: "Random Forest",
+          score_type: "predict_proba",
+          is_selected_model: true,
+          n_samples: 422,
+          positive_count: 65,
+          negative_count: 357,
+          positive_prevalence: 65 / 422,
+          tp: 23,
+          fp: 18,
+          tn: 339,
+          fn: 42,
+          average_precision: 0.471181,
+          roc_auc: 0.8351,
+          accuracy: 0.8578,
+          balanced_accuracy: 0.6517,
+          precision: 0.560976,
+          recall: 0.353846,
+          f1: 0.433962,
+          mcc: 0.369819,
+          fit_time_s: 0.12,
+          pred_time_s: 0.01,
+        },
+      ],
+      rules: [
+        {
+          run_id: "phase11-final-v1",
+          dataset_id: "kc1",
+          shortlist_rank: 1,
+          pattern_id: "ev(g)=HIGH & loc=HIGH => defects=1",
+          exact_rule_id: "exact#1",
+          status: "evaluated",
+          status_reason: "ok",
+          dev_count_x: 216,
+          dev_count_x_pos: 81,
+          dev_confidence: 0.375,
+          dev_lift: 2.42,
+          test_n: 422,
+          test_positives: 65,
+          test_count_x: 45,
+          test_count_x_pos: 15,
+          test_coverage: 45 / 422,
+          test_support: 15 / 422,
+          test_confidence: 15 / 45,
+          test_lift: 2.1641,
+          test_largest_group_frac: 0.0889,
+          test_undefined_reason: "",
+        },
+      ],
+      effort_summaries: [
+        {
+          run_id: "phase11-final-v1",
+          dataset_id: "kc1",
+          policy: "rf_score_per_loc",
+          eligible_modules: 422,
+          excluded_nonpositive_loc: 0,
+          eligible_loc: 1000,
+          budget_loc: 200,
+          eligible_defective_modules: 65,
+          modules_reviewed: 101,
+          spent_loc: 198,
+          found_defective_modules: 28,
+          recall_at_20pct_loc: 28 / 65,
+        },
+      ],
+      effort_curves: [
+        {
+          run_id: "phase11-final-v1",
+          dataset_id: "kc1",
+          policy: "rf_score_per_loc",
+          loc_fraction: 0.2,
+          recall: 28 / 65,
+        },
+      ],
+      bootstrap: [
+        {
+          run_id: "phase11-final-v1",
+          dataset_id: "kc1",
+          metric_name: "selected_minus_dummy_ap",
+          point_estimate: 0.317153,
+          ci_low_95: 0.1849,
+          ci_high_95: 0.455,
+          attempted_draws: 1000,
+          valid_draws: 1000,
+          invalid_reasons: "",
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(mockFinalPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    const fetched = await researchApi.getFinalSummary("kc1");
+    expect(fetched.dataset_id).toBe("kc1");
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ ...mockFinalPayload, dataset_id: "jm1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    await expect(researchApi.getFinalSummary("kc1")).rejects.toThrow(/dataset/i);
+
+    const finalHtml = renderToStaticMarkup(
+      <FinalTestView datasetId="kc1" data={mockFinalPayload} />
+    );
+    expect(finalHtml).toContain("Phase 11 Final Hold-Out Evaluation");
+    expect(finalHtml).toContain("Random Forest");
+    expect(finalHtml).toContain("0.4712");
+    expect(finalHtml).toContain("43.08%");
+    expect(finalHtml).toContain("15 / 45");
   });
 });
