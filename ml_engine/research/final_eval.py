@@ -439,7 +439,7 @@ def _load_dataset_split_rows(
         }
         for col in feature_allowlist:
             val = raw_row.get(col)
-            entry[col] = float(val) if val is not None else None
+            entry[col] = None if val in (None, "?", "") else float(val)
         if info["partition"] == "development":
             dev_rows.append(entry)
         elif info["partition"] == "final_holdout_LOCKED":
