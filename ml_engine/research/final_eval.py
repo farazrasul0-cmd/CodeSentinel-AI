@@ -119,23 +119,34 @@ def _group_cv_path(paths: ResearchPaths, ds_id: str) -> Path:
     return paths.interim_dataset_dir(ds_id) / "partitions" / "dev_group_cv_folds.csv"
 
 
-def _read_primary_assignments(primary_csv: Path) -> dict[str, dict[str, str]]:
-    """Read row_id -> {group_id, partition} from frozen primary split CSV (no raw features/labels)."""
-    assignments: dict[str, dict[str, str]] = {}
+def _read_primary_assignments(primary_csv: Path) -> dict[str, dict[str, Any]]:
+    """Read row_id -> {group_id, partition, source_row_index} from frozen primary split CSV."""
+    assignments: dict[str, dict[str, Any]] = {}
     with primary_csv.open("r", encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
             rid = str(row["row_id"])
             if rid in assignments:
                 raise ValueError(f"Duplicate row_id {rid} in {primary_csv}")
+            src_raw = row.get("source_row_index")
             assignments[rid] = {
                 "group_id": str(row["group_id"]),
                 "partition": str(row["partition"]),
+                "source_row_index": int(src_raw) if src_raw not in (None, "") else None,
             }
     return assignments
 
 
+def _index_assignments_by_source(assignments: dict[str, dict[str, Any]]) -> dict[int, tuple[str, dict[str, Any]]]:
+    by_src: dict[int, tuple[str, dict[str, Any]]] = {}
+    for rid, info in assignments.items():
+        s_idx = info.get("source_row_index")
+        if s_idx is not None:
+            by_src[int(s_idx)] = (rid, info)
+    return by_src
+
+
 def _verify_split_disjointness(
-    assignments: dict[str, dict[str, str]],
+    assignments: dict[str, dict[str, Any]],
     dataset_id: str,
 ) -> tuple[set[str], set[str], set[str], set[str]]:
     dev_rows: set[str] = set()
@@ -400,20 +411,24 @@ def _load_dataset_split_rows(
     paths: ResearchPaths,
     ds_id: str,
     feature_allowlist: list[str],
-    assignments: dict[str, dict[str, str]],
+    assignments: dict[str, dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Load ARFF rows and partition cleanly into development and final_holdout_LOCKED lists."""
     arff_path = _raw_arff_path(paths, ds_id)
     parsed = parse_arff(arff_path.read_bytes(), source_name=str(arff_path))
     attr_names = [a.name for a in parsed.attributes]
+    by_src = _index_assignments_by_source(assignments)
     dev_rows: list[dict[str, Any]] = []
     holdout_rows: list[dict[str, Any]] = []
     for idx, raw_tuple in enumerate(parsed.rows):
         raw_row = dict(zip(attr_names, raw_tuple, strict=True))
-        row_id = f"{ds_id}_{idx}"
-        if row_id not in assignments:
-            raise ValueError(f"{ds_id}: missing assignment for {row_id}")
-        info = assignments[row_id]
+        if (idx + 1) in by_src:
+            row_id, info = by_src[idx + 1]
+        else:
+            row_id = f"{ds_id}_{idx}"
+            if row_id not in assignments:
+                raise ValueError(f"{ds_id}: missing assignment for {row_id}")
+            info = assignments[row_id]
         target = normalize_target_label(raw_row["defects"])
         if target is None:
             raise ValueError(f"{ds_id}: invalid target at {row_id}")
@@ -1163,9 +1178,10 @@ def verify_final_run(
         arff_p = _raw_arff_path(resolved, ds_id)
         parsed = parse_arff(arff_p.read_bytes(), source_name=str(arff_p))
         attr_names = [a.name for a in parsed.attributes]
+        by_src = _index_assignments_by_source(assignments)
         true_targets: dict[str, int] = {}
         for idx, r_tup in enumerate(parsed.rows):
-            rid = f"{ds_id}_{idx}"
+            rid = by_src[idx + 1][0] if (idx + 1) in by_src else f"{ds_id}_{idx}"
             if rid in holdout_rows:
                 r_dict = dict(zip(attr_names, r_tup, strict=True))
                 lbl = normalize_target_label(r_dict["defects"])
