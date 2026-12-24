@@ -131,6 +131,49 @@ describe("Research API boundary & error handling", () => {
     expect(String(fetchSpy.mock.calls[1][0])).toContain("offset=200");
   });
 
+  it("rejects curve point model/protocol/curve_type mismatch and echoed pagination mismatch", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          collection_id: "dev-v1",
+          evidence_scope: "development_only",
+          points: [
+            {
+              dataset_id: "kc1",
+              protocol_id: "group_cv",
+              model_id: "M0_DummyPrior",
+              curve_type: "pr",
+              point_index: 0,
+              x_val: 0,
+              y_val: 1,
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    await expect(
+      researchApi.getModelCurves("dev-v1", "kc1", "group_cv", "M5_RandomForest", "pr")
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          collection_id: "dev-v1",
+          evidence_scope: "development_only",
+          total: 100,
+          limit: 25,
+          offset: 0,
+          predictions: [],
+        }),
+        { status: 200 }
+      )
+    );
+    await expect(
+      researchApi.getOofPredictions("dev-v1", "kc1", "group_cv", "M5_RandomForest", 0, 25, 25)
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
   it("rejects mismatched collection_id, mismatched dataset_id, and pooled_recall > 1.0", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(
