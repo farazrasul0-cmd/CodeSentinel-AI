@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ml_engine.research.data.provenance import ResearchPaths
+from ml_engine.research.final_eval import verify_final_run
 
 
 def sha256_file(path: Path) -> str:
@@ -161,7 +162,13 @@ def ingest_final_run_to_warehouse(
             if actual != expected_sha:
                 raise ValueError(f"Checksum mismatch for {ds_id}/{rel}")
 
+    verify_final_run(run_dir, paths=paths)
+
     target_db = db_path or default_final_warehouse_db_path(paths)
+    if target_db.exists():
+        raise FileExistsError(
+            f"Refusing to overwrite existing database at {target_db}; specify a fresh output path."
+        )
     target_db.parent.mkdir(parents=True, exist_ok=True)
     run_id = str(manifest["run_id"])
     manifest_sha = sha256_file(manifest_path)

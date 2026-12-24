@@ -1078,8 +1078,11 @@ def finalize_evaluation(
         )
 
     target_out = out_dir or (resolved.runs_dir / run_id)
-    if target_out.exists() and (target_out / "final_manifest.json").exists():
-        raise FileExistsError(f"Output directory already contains a completed run: {target_out}")
+    if target_out.exists() and (
+        (target_out / "final_manifest.json").exists()
+        or (record_study and any(target_out.iterdir()))
+    ):
+        raise FileExistsError(f"Output directory already contains a completed or partial run: {target_out}")
 
     lock_path = _acquire_eval_lock(resolved) if record_study else None
     try:
@@ -1087,18 +1090,33 @@ def finalize_evaluation(
         study_record: dict[str, Any] = {}
         if record_study and study_path.exists():
             study_record = json.loads(study_path.read_text(encoding="utf-8"))
-            for ds_id in ("kc1", "jm1"):
-                if study_record.get("projects", {}).get(ds_id, {}).get("status") == "completed":
-                    raise RuntimeError(
-                        f"Study record shows '{ds_id}' is already completed under run_id={study_record['projects'][ds_id].get('run_id')}; re-evaluation blocked."
-                    )
+            existing_projects = study_record.get("projects", {})
+            if existing_projects:
+                statuses = {
+                    ds: str(meta.get("status", "unknown"))
+                    for ds, meta in existing_projects.items()
+                }
+                raise RuntimeError(
+                    f"Study record already exists with prior attempt state {statuses}; fail-closed guard preserves history and blocks re-entry."
+                )
 
         if record_study:
+            attempts = list(study_record.get("attempts", []))
+            attempts.append(
+                {
+                    "run_id": run_id,
+                    "freeze_sha256": actual_freeze_sha,
+                    "freeze_git_commit": git_meta["head"],
+                    "started_at_utc": _utc_now(),
+                    "status": "in_progress",
+                }
+            )
             study_record = {
                 "schema_version": FINAL_RUN_SCHEMA_VERSION,
                 "freeze_sha256": actual_freeze_sha,
                 "freeze_git_commit": git_meta["head"],
-                "projects": study_record.get("projects", {}),
+                "projects": {},
+                "attempts": attempts,
             }
 
         target_out.mkdir(parents=True, exist_ok=True)
@@ -1112,13 +1130,27 @@ def finalize_evaluation(
                 }
                 study_path.write_text(json.dumps(study_record, indent=2) + "\n", encoding="utf-8")
 
-            res = _evaluate_single_project(
-                paths=resolved,
-                freeze_cfg=freeze_cfg,
-                ds_id=ds_id,
-                out_dir=target_out,
-                verify_upstream_md5=verify_upstream_md5,
-            )
+            try:
+                res = _evaluate_single_project(
+                    paths=resolved,
+                    freeze_cfg=freeze_cfg,
+                    ds_id=ds_id,
+                    out_dir=target_out,
+                    verify_upstream_md5=verify_upstream_md5,
+                )
+            except Exception as exc:
+                if record_study:
+                    study_record["projects"][ds_id] = {
+                        "status": "failed",
+                        "run_id": run_id,
+                        "failed_at_utc": _utc_now(),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                    study_record["attempts"][-1]["status"] = "failed"
+                    study_record["attempts"][-1]["failed_project"] = ds_id
+                    study_record["attempts"][-1]["failed_at_utc"] = _utc_now()
+                    study_path.write_text(json.dumps(study_record, indent=2) + "\n", encoding="utf-8")
+                raise
             project_results[ds_id] = res
 
             if record_study:
@@ -1130,6 +1162,11 @@ def finalize_evaluation(
                     "artifacts": res["artifacts"],
                 }
                 study_path.write_text(json.dumps(study_record, indent=2) + "\n", encoding="utf-8")
+
+        if record_study:
+            study_record["attempts"][-1]["status"] = "completed"
+            study_record["attempts"][-1]["completed_at_utc"] = _utc_now()
+            study_path.write_text(json.dumps(study_record, indent=2) + "\n", encoding="utf-8")
 
         manifest = {
             "schema_version": FINAL_RUN_SCHEMA_VERSION,
@@ -1151,93 +1188,185 @@ def finalize_evaluation(
             lock_path.unlink()
 
 
+EXPECTED_FINAL_ARTIFACTS = {
+    "final_predictions.csv",
+    "final_model_metrics.csv",
+    "final_pr_curves.csv",
+    "final_roc_curves.csv",
+    "final_rule_edges.csv",
+    "final_rule_results.csv",
+    "final_effort_summary.csv",
+    "final_effort_curves.csv",
+    "final_effort_random_details.csv",
+    "final_bootstrap_summary.csv",
+}
+EXPECTED_FINAL_MODELS = {
+    "M0_DummyPrior",
+    "M1_DecisionTree",
+    "M2_GaussianNB",
+    "M3_KNN5",
+    "M4_RBF_SVC",
+    "M5_RandomForest",
+    "M6_AdaBoost",
+}
+EXPECTED_FINAL_POLICIES = {
+    "rf_score_per_loc",
+    "rf_raw_score",
+    "smallest_first",
+    "largest_first",
+    "random_baseline",
+}
+
+
 def verify_final_run(
     run_dir: Path,
     paths: ResearchPaths | None = None,
     tol: float = 1e-12,
+    expected_freeze_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Independently recompute all 14 model metrics & effort checks from saved predictions."""
+    """Artifact-only verification of a Phase 11 final run without loading raw holdout data."""
     resolved = paths or ResearchPaths.default()
     manifest = json.loads((run_dir / "final_manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("schema_version") != FINAL_RUN_SCHEMA_VERSION:
+        raise AssertionError(f"Unsupported manifest schema_version: {manifest.get('schema_version')}")
     if manifest.get("status") != "completed":
         raise ValueError("final_manifest.json status is not completed")
+    if manifest.get("evidence_scope") != "final_holdout":
+        raise AssertionError("final_manifest.json evidence_scope must be 'final_holdout'")
+    if expected_freeze_sha256 and str(manifest.get("freeze_sha256", "")).lower() != expected_freeze_sha256.lower():
+        raise AssertionError("final_manifest.json freeze_sha256 mismatch")
+
+    receipt_path = resolved.runs_dir / "phase11_freeze_receipt.json"
+    if receipt_path.exists():
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        if receipt.get("freeze_sha256") and manifest.get("freeze_sha256") != receipt.get("freeze_sha256"):
+            raise AssertionError("final_manifest.json freeze_sha256 disagrees with phase11_freeze_receipt.json")
+
+    datasets = manifest.get("datasets")
+    if not isinstance(datasets, dict) or set(datasets.keys()) != {"kc1", "jm1"}:
+        raise AssertionError(f"Manifest must contain exact datasets {{kc1, jm1}}, got {list(datasets.keys()) if isinstance(datasets, dict) else type(datasets)}")
 
     max_diff = 0.0
     total_predictions = 0
-    for ds_id, ds_meta in manifest["datasets"].items():
+    for ds_id in ("kc1", "jm1"):
+        ds_meta = datasets[ds_id]
         ds_dir = run_dir / ds_id
-        for rel, expected_sha in ds_meta["artifacts"].items():
-            actual = sha256_file(ds_dir / rel)
+        art_map = ds_meta.get("artifacts", {})
+        if set(art_map.keys()) != EXPECTED_FINAL_ARTIFACTS:
+            raise AssertionError(f"{ds_id}: artifact set mismatch {set(art_map.keys()) ^ EXPECTED_FINAL_ARTIFACTS}")
+        for rel, expected_sha in art_map.items():
+            fpath = ds_dir / rel
+            if not fpath.is_file():
+                raise AssertionError(f"{ds_id}/{rel}: missing artifact file")
+            actual = sha256_file(fpath)
             if actual != expected_sha:
                 raise AssertionError(f"{ds_id}/{rel}: sha256 mismatch ({actual} != {expected_sha})")
 
         assignments = _read_primary_assignments(_primary_split_path(resolved, ds_id))
         dev_rows, holdout_rows, _, _ = _verify_split_disjointness(assignments, ds_id)
 
-        # Load test targets directly from ARFF for independent check
-        arff_p = _raw_arff_path(resolved, ds_id)
-        parsed = parse_arff(arff_p.read_bytes(), source_name=str(arff_p))
-        attr_names = [a.name for a in parsed.attributes]
-        by_src = _index_assignments_by_source(assignments)
-        true_targets: dict[str, int] = {}
-        for idx, r_tup in enumerate(parsed.rows):
-            rid = by_src[idx + 1][0] if (idx + 1) in by_src else f"{ds_id}_{idx}"
-            if rid in holdout_rows:
-                r_dict = dict(zip(attr_names, r_tup, strict=True))
-                lbl = normalize_target_label(r_dict["defects"])
-                if lbl is None:
-                    raise AssertionError(f"{ds_id}: invalid target for {rid}")
-                true_targets[rid] = int(lbl)
-
         preds_by_model: dict[str, list[dict[str, Any]]] = {}
+        ds_pred_count = 0
         with (ds_dir / "final_predictions.csv").open("r", encoding="utf-8", newline="") as f:
             for row in csv.DictReader(f):
                 rid = str(row["row_id"])
                 if rid in dev_rows or rid not in holdout_rows:
                     raise AssertionError(f"{ds_id}: non-holdout row {rid} in final_predictions.csv")
+                ds_pred_count += 1
                 total_predictions += 1
                 preds_by_model.setdefault(str(row["model_id"]), []).append(row)
 
+        if int(ds_meta.get("predictions_count", -1)) != ds_pred_count:
+            raise AssertionError(f"{ds_id}: predictions_count {ds_meta.get('predictions_count')} != {ds_pred_count}")
+        if set(preds_by_model.keys()) != EXPECTED_FINAL_MODELS:
+            raise AssertionError(f"{ds_id}: prediction models {set(preds_by_model.keys())} != {EXPECTED_FINAL_MODELS}")
+
         with (ds_dir / "final_model_metrics.csv").open("r", encoding="utf-8", newline="") as f:
             saved_metrics = {str(r["model_id"]): r for r in csv.DictReader(f)}
-
-        if len(saved_metrics) != 7:
-            raise AssertionError(f"{ds_id}: expected 7 models, got {len(saved_metrics)}")
+        if set(saved_metrics.keys()) != EXPECTED_FINAL_MODELS:
+            raise AssertionError(f"{ds_id}: metric models {set(saved_metrics.keys())} != {EXPECTED_FINAL_MODELS}")
 
         for model_id, m_rows in preds_by_model.items():
-            yt = np.array([true_targets[str(r["row_id"])] for r in m_rows], dtype=np.int64)
-            yp = np.array([int(r["pred_target"]) for r in m_rows], dtype=np.int64)
-            ys = np.array([float(r["positive_score"]) for r in m_rows], dtype=np.float64)
-            recomp = compute_classification_metrics(yt, yp, ys)
-            saved = saved_metrics[model_id]
-            for k in ("tp", "fp", "tn", "fn"):
-                if int(saved[k]) != int(recomp[k]):
-                    raise AssertionError(f"{ds_id}/{model_id}/{k}: {saved[k]} != {recomp[k]}")
-            for k in ("average_precision", "roc_auc", "accuracy", "balanced_accuracy", "precision", "recall", "f1", "mcc"):
-                if recomp[k] is not None:
-                    diff = abs(float(saved[k]) - float(recomp[k]))
-                    max_diff = max(max_diff, diff)
-                    if diff > tol:
-                        raise AssertionError(f"{ds_id}/{model_id}/{k}: diff={diff} > {tol}")
-            if model_id == "M0_DummyPrior" and recomp["average_precision"] is not None:
-                prev_diff = abs(float(recomp["average_precision"]) - float(recomp["positive_prevalence"]))
-                if prev_diff > 1e-6:
-                    raise AssertionError(f"{ds_id}: DummyPrior AP != prevalence ({prev_diff})")
+            seen_ids = [str(r["row_id"]) for r in m_rows]
+            if len(seen_ids) != len(set(seen_ids)):
+                raise AssertionError(f"{ds_id}/{model_id}: duplicate row_id in final_predictions.csv")
+            if set(seen_ids) != holdout_rows:
+                raise AssertionError(f"{ds_id}/{model_id}: row_id set mismatch against holdout_rows")
 
-        # Effort 20% point == curve at 0.20 + exact random sum
+            saved = saved_metrics[model_id]
+            tp, fp, tn, fn = int(saved["tp"]), int(saved["fp"]), int(saved["tn"]), int(saved["fn"])
+            n_samp = int(saved["n_samples"])
+            pos_c = int(saved["positive_count"])
+            neg_c = int(saved["negative_count"])
+            if tp + fp + tn + fn != n_samp or n_samp != len(holdout_rows):
+                raise AssertionError(f"{ds_id}/{model_id}: confusion total mismatch")
+            if tp + fn != pos_c or fp + tn != neg_c:
+                raise AssertionError(f"{ds_id}/{model_id}: class margin mismatch")
+
+            prec = tp / (tp + fp) if (tp + fp) else 0.0
+            rec = tp / (tp + fn) if (tp + fn) else 0.0
+            f1_v = (2.0 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
+            acc = (tp + tn) / n_samp if n_samp else 0.0
+            spec = tn / (tn + fp) if (tn + fp) else 0.0
+            bacc = 0.5 * (rec + spec)
+            denom = ((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)) ** 0.5
+            mcc = ((tp * tn - fp * fn) / denom) if denom > 0 else 0.0
+            round_bound = 5e-7 + tol
+            for k, calc in (
+                ("precision", prec),
+                ("recall", rec),
+                ("f1", f1_v),
+                ("accuracy", acc),
+                ("balanced_accuracy", bacc),
+                ("mcc", mcc),
+            ):
+                diff = abs(float(saved[k]) - calc)
+                max_diff = max(max_diff, diff)
+                if diff > round_bound:
+                    raise AssertionError(f"{ds_id}/{model_id}/{k}: diff={diff} > {round_bound}")
+
+        # Effort 20% point == curve at 0.20 + all 5 policies + 101 grid points
         with (ds_dir / "final_effort_summary.csv").open("r", encoding="utf-8", newline="") as f:
             eff_sum = {str(r["policy"]): r for r in csv.DictReader(f)}
+        if set(eff_sum.keys()) != EXPECTED_FINAL_POLICIES:
+            raise AssertionError(f"{ds_id}: effort policies {set(eff_sum.keys())} != {EXPECTED_FINAL_POLICIES}")
         with (ds_dir / "final_effort_curves.csv").open("r", encoding="utf-8", newline="") as f:
-            eff_c20 = {
-                str(r["policy"]): r
-                for r in csv.DictReader(f)
-                if abs(float(r["loc_fraction"]) - 0.20) < 1e-9
-            }
+            curve_rows = list(csv.DictReader(f))
+        if len(curve_rows) != 505:
+            raise AssertionError(f"{ds_id}: expected 505 effort curve rows, got {len(curve_rows)}")
+        eff_c20 = {
+            str(r["policy"]): r
+            for r in curve_rows
+            if abs(float(r["loc_fraction"]) - 0.20) < 1e-9
+        }
         for pol, s_row in eff_sum.items():
             diff = abs(float(s_row["recall_at_20pct_loc"]) - float(eff_c20[pol]["recall"]))
             max_diff = max(max_diff, diff)
             if diff > tol:
                 raise AssertionError(f"{ds_id}/effort/{pol}: 20% summary vs curve diff {diff}")
+
+        with (ds_dir / "final_rule_results.csv").open("r", encoding="utf-8", newline="") as f:
+            rule_rows = list(csv.DictReader(f))
+        for rr in rule_rows:
+            if int(rr["test_n"]) != len(holdout_rows):
+                raise AssertionError(f"{ds_id}/rules: test_n {rr['test_n']} != {len(holdout_rows)}")
+            if rr["status"] == "evaluated" and int(rr["test_count_x"] or 0) > 0:
+                tcx = int(rr["test_count_x"])
+                tcxp = int(rr["test_count_x_pos"])
+                tp_r = int(rr["test_positives"])
+                conf_calc = tcxp / tcx
+                lift_calc = conf_calc / (tp_r / len(holdout_rows))
+                if abs(float(rr["test_confidence"]) - conf_calc) > 1e-9:
+                    raise AssertionError(f"{ds_id}/rules: confidence arithmetic mismatch")
+                if abs(float(rr["test_lift"]) - lift_calc) > 1e-9:
+                    raise AssertionError(f"{ds_id}/rules: lift arithmetic mismatch")
+
+        with (ds_dir / "final_bootstrap_summary.csv").open("r", encoding="utf-8", newline="") as f:
+            for br in csv.DictReader(f):
+                att = int(br["attempted_draws"])
+                val = int(br["valid_draws"])
+                if val < 0 or val > att:
+                    raise AssertionError(f"{ds_id}/bootstrap: invalid draw counts {val}/{att}")
 
     return {"verified": True, "total_predictions": total_predictions, "max_abs_diff": max_diff, "tol": tol}
 
@@ -1250,9 +1379,14 @@ def reproduce_final_run(
     verify_upstream_md5: bool = True,
     tol: float = 1e-12,
 ) -> dict[str, Any]:
-    """Replay the frozen computation into repro_dir and compare against official_dir."""
+    """Replay the frozen computation into repro_dir and compare all 10 CSVs against official_dir."""
     official_manifest = json.loads((official_dir / "final_manifest.json").read_text(encoding="utf-8"))
+    if official_manifest.get("status") != "completed" or set(official_manifest.get("datasets", {}).keys()) != {"kc1", "jm1"}:
+        raise ValueError("Official manifest must be completed with both kc1 and jm1 before reproduction")
     expected_sha = str(official_manifest["freeze_sha256"])
+    actual_freeze_sha = sha256_file(freeze_path)
+    if actual_freeze_sha.lower() != expected_sha.lower():
+        raise ValueError(f"Freeze SHA-256 mismatch: {actual_freeze_sha} != {expected_sha}")
     finalize_evaluation(
         freeze_path=freeze_path,
         expected_freeze_sha256=expected_sha,
@@ -1269,6 +1403,8 @@ def reproduce_final_run(
     for ds_id in ("kc1", "jm1"):
         for fname in (
             "final_predictions.csv",
+            "final_pr_curves.csv",
+            "final_roc_curves.csv",
             "final_rule_edges.csv",
             "final_rule_results.csv",
             "final_effort_summary.csv",

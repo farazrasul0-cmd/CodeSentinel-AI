@@ -205,10 +205,22 @@ export const ResearchDashboard: React.FC = () => {
           <div className="space-y-1 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
               {activeSection === "final-test" ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                  <Database className="w-3 h-3" />
-                  final_holdout (Phase 11 Evaluated)
-                </span>
+                finalTestQuery.isSuccess && finalTestQuery.data ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                    <Database className="w-3 h-3" />
+                    final_holdout (Phase 11 Evaluated)
+                  </span>
+                ) : finalTestQuery.isError ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                    <Lock className="w-3 h-3" />
+                    final_holdout (unavailable)
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 border border-gray-700">
+                    <Database className="w-3 h-3" />
+                    final_holdout (loading…)
+                  </span>
+                )
               ) : (
                 <>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -217,7 +229,7 @@ export const ResearchDashboard: React.FC = () => {
                   </span>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
                     <Lock className="w-3 h-3" />
-                    final_holdout_LOCKED
+                    final_holdout_excluded (development views)
                   </span>
                   {activeDatasetMeta && (
                     <span className="text-gray-300">
@@ -233,23 +245,36 @@ export const ResearchDashboard: React.FC = () => {
             </h1>
           </div>
 
-          {/* Always-visible compact Collection & Project selectors */}
+          {/* Always-visible compact Collection / Final Run & Project selectors */}
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label htmlFor="research-collection-select" className="text-gray-400 font-medium">
-              Collection:
-            </label>
-            <select
-              id="research-collection-select"
-              value={effectiveCollectionId}
-              onChange={(e) => setSelectedCollectionId(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-gray-950 border border-gray-700 text-gray-100 font-mono focus:outline-none focus:ring-2 focus:ring-pink-400"
-            >
-              {collections.map((c) => (
-                <option key={c.collection_id} value={c.collection_id}>
-                  {c.collection_id} ({c.collection_version})
-                </option>
-              ))}
-            </select>
+            {activeSection === "final-test" ? (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-950 border border-gray-700 text-gray-200 font-mono">
+                <span className="text-gray-400 font-sans">Final Run:</span>
+                <span className="text-emerald-300">
+                  {finalTestQuery.isSuccess && finalTestQuery.data
+                    ? finalTestQuery.data.run_meta.run_id
+                    : "final-test-warehouse-v1.0"}
+                </span>
+              </div>
+            ) : (
+              <>
+                <label htmlFor="research-collection-select" className="text-gray-400 font-medium">
+                  Collection:
+                </label>
+                <select
+                  id="research-collection-select"
+                  value={effectiveCollectionId}
+                  onChange={(e) => setSelectedCollectionId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-gray-950 border border-gray-700 text-gray-100 font-mono focus:outline-none focus:ring-2 focus:ring-pink-400"
+                >
+                  {collections.map((c) => (
+                    <option key={c.collection_id} value={c.collection_id}>
+                      {c.collection_id} ({c.collection_version})
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
 
             <span className="text-gray-400 font-medium ml-1">Project:</span>
             <div className="inline-flex rounded-lg border border-gray-700 bg-gray-950 p-0.5">
