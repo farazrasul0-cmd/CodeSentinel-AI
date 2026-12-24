@@ -197,6 +197,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--db-path", default=None, help="Optional SQLite database path")
     p_rec.add_argument("--out", default=None, help="Output CSV path for reconciliation table")
 
+    p_frz = subparsers.add_parser("freeze", help="Freeze Phase 11 protocol without opening holdout")
+    p_frz.add_argument("--out-config", default=None, help="Output freeze JSON path")
+    p_frz.add_argument("--out-rationale", default=None, help="Output freeze rationale markdown path")
+    p_frz.add_argument("--skip-md5", action="store_true", help="Skip OpenML upstream MD5 verification")
+
+    p_fin = subparsers.add_parser("finalize", help="Execute authorized one-time Phase 11 final holdout evaluation")
+    p_fin.add_argument("--protocol", required=True, help="Frozen Phase 11 JSON path")
+    p_fin.add_argument("--expected-freeze-sha256", required=True, help="Expected SHA-256 of frozen JSON")
+    p_fin.add_argument("--confirm-unlock", required=True, help="Must equal YES_EVALUATE_FINAL_HOLDOUT")
+    p_fin.add_argument("--run-id", default="phase11-final-v1", help="Output run ID")
+    p_fin.add_argument("--skip-md5", action="store_true", help="Skip OpenML upstream MD5 verification")
+
+    p_fv = subparsers.add_parser("finalize-verify", help="Independently verify saved Phase 11 final run")
+    p_fv.add_argument("--run-dir", required=True, help="Completed Phase 11 run directory")
+
+    p_fr = subparsers.add_parser("finalize-reproduce", help="Cleanly reproduce Phase 11 final run in isolated directory")
+    p_fr.add_argument("--official-dir", required=True, help="Completed official Phase 11 run directory")
+    p_fr.add_argument("--out-dir", required=True, help="Isolated reproduction output directory")
+    p_fr.add_argument("--protocol", required=True, help="Frozen Phase 11 JSON path")
+    p_fr.add_argument("--skip-md5", action="store_true", help="Skip OpenML upstream MD5 verification")
+
+    p_fw = subparsers.add_parser("final-warehouse", help="Ingest verified Phase 11 final run into separate SQLite store")
+    p_fw.add_argument("--run-dir", required=True, help="Completed official Phase 11 run directory")
+    p_fw.add_argument("--db-path", default=None, help="Optional final SQLite path")
+
     return parser
 
 
@@ -414,6 +439,63 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"[WAREHOUSE-RECONCILED] {json.dumps(rep)}")
             return 0
+    if args.command == "freeze":
+        from ml_engine.research.final_eval import prepare_freeze
+
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        res = prepare_freeze(
+            paths=paths,
+            out_config=Path(args.out_config) if args.out_config else None,
+            out_rationale=Path(args.out_rationale) if args.out_rationale else None,
+            verify_upstream_md5=not args.skip_md5,
+        )
+        print(f"[FROZEN] {json.dumps(res)}")
+        return 0
+    if args.command == "finalize":
+        from ml_engine.research.final_eval import finalize_evaluation
+
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        res = finalize_evaluation(
+            freeze_path=Path(args.protocol),
+            expected_freeze_sha256=args.expected_freeze_sha256,
+            confirm_unlock=args.confirm_unlock,
+            run_id=args.run_id,
+            paths=paths,
+            verify_upstream_md5=not args.skip_md5,
+        )
+        print(f"[FINALIZED] {json.dumps(res)}")
+        return 0
+    if args.command == "finalize-verify":
+        from ml_engine.research.final_eval import verify_final_run
+
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        res = verify_final_run(Path(args.run_dir), paths=paths)
+        print(f"[FINAL-VERIFIED] {json.dumps(res)}")
+        return 0
+    if args.command == "finalize-reproduce":
+        from ml_engine.research.final_eval import reproduce_final_run
+
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        res = reproduce_final_run(
+            official_dir=Path(args.official_dir),
+            repro_dir=Path(args.out_dir),
+            freeze_path=Path(args.protocol),
+            paths=paths,
+            verify_upstream_md5=not args.skip_md5,
+        )
+        print(f"[FINAL-REPRODUCED] {json.dumps(res)}")
+        return 0
+    if args.command == "final-warehouse":
+        from ml_engine.research.final_warehouse import ingest_final_run_to_warehouse
+
+        paths = ResearchPaths(root=Path(args.research_root)) if args.research_root else ResearchPaths.default()
+        res = ingest_final_run_to_warehouse(
+            run_dir=Path(args.run_dir),
+            db_path=Path(args.db_path) if args.db_path else None,
+            paths=paths,
+        )
+        print(f"[FINAL-WAREHOUSE] {json.dumps(res)}")
+        return 0
     parser.print_help()
     return 1
 

@@ -285,12 +285,13 @@ export const researchApi = {
     signal?: AbortSignal
   ): Promise<ModelFoldsResponse> {
     const safeLimit = Math.min(Math.max(1, limit), 500);
+    const safeOffset = Math.max(0, offset);
     const params = new URLSearchParams({
       dataset_id: datasetId,
       protocol_id: protocolId,
       model_id: modelId,
       limit: String(safeLimit),
-      offset: String(offset),
+      offset: String(safeOffset),
     });
     const data = await fetchResearchJson<ModelFoldsResponse>(
       `${BASE}/collections/${encodeURIComponent(collectionId)}/models/folds?${params.toString()}`,
@@ -300,6 +301,12 @@ export const researchApi = {
     assertCollectionMatch(rec, collectionId, "models/folds");
     assertDevelopmentScope(rec, "models/folds");
     assertPageMeta(data.total, data.limit, data.offset, data.folds.length, "models/folds");
+    if (data.limit !== safeLimit || data.offset !== safeOffset) {
+      throw new ResearchApiError(
+        "VALIDATION_ERROR",
+        `models/folds: expected echoed limit=${safeLimit}, offset=${safeOffset}; got limit=${data.limit}, offset=${data.offset}`
+      );
+    }
     assertDatasetRowsMatch(data.folds, datasetId, "models/folds");
     for (const f of data.folds) {
       if (f.protocol_id !== protocolId || f.model_id !== modelId) {
@@ -331,6 +338,14 @@ export const researchApi = {
     assertCollectionMatch(rec, collectionId, "models/curves");
     assertDevelopmentScope(rec, "models/curves");
     assertDatasetRowsMatch(data.points, datasetId, "models/curves");
+    for (const pt of data.points) {
+      if (pt.model_id !== modelId || pt.protocol_id !== protocolId || pt.curve_type !== curveType) {
+        throw new ResearchApiError(
+          "VALIDATION_ERROR",
+          `models/curves: point mismatch (expected ${modelId}/${protocolId}/${curveType}, got ${pt.model_id}/${pt.protocol_id}/${pt.curve_type})`
+        );
+      }
+    }
     return data;
   },
 
@@ -345,13 +360,14 @@ export const researchApi = {
     signal?: AbortSignal
   ): Promise<OofPredictionsResponse> {
     const safeLimit = Math.min(Math.max(1, limit), 500);
+    const safeOffset = Math.max(0, offset);
     const params = new URLSearchParams({
       dataset_id: datasetId,
       protocol_id: protocolId,
       model_id: modelId,
       fold: String(fold),
       limit: String(safeLimit),
-      offset: String(offset),
+      offset: String(safeOffset),
     });
     const data = await fetchResearchJson<OofPredictionsResponse>(
       `${BASE}/collections/${encodeURIComponent(collectionId)}/models/oof?${params.toString()}`,
@@ -361,6 +377,12 @@ export const researchApi = {
     assertCollectionMatch(rec, collectionId, "models/oof");
     assertDevelopmentScope(rec, "models/oof");
     assertPageMeta(data.total, data.limit, data.offset, data.predictions.length, "models/oof");
+    if (data.limit !== safeLimit || data.offset !== safeOffset) {
+      throw new ResearchApiError(
+        "VALIDATION_ERROR",
+        `models/oof: expected echoed limit=${safeLimit}, offset=${safeOffset}; got limit=${data.limit}, offset=${data.offset}`
+      );
+    }
     assertDatasetRowsMatch(data.predictions, datasetId, "models/oof");
     for (const p of data.predictions) {
       if (p.protocol_id !== protocolId || p.model_id !== modelId || p.fold !== fold) {
@@ -404,6 +426,12 @@ export const researchApi = {
       data.fold_evaluations.length,
       "rules.fold_evaluations"
     );
+    if (data.fold_evaluations_limit !== safeLimit || data.fold_evaluations_offset !== safeOffset) {
+      throw new ResearchApiError(
+        "VALIDATION_ERROR",
+        `rules: expected echoed limit=${safeLimit}, offset=${safeOffset}; got limit=${data.fold_evaluations_limit}, offset=${data.fold_evaluations_offset}`
+      );
+    }
     assertDatasetRowsMatch(data.stability, datasetId, "rules.stability");
     assertDatasetRowsMatch(data.shortlist, datasetId, "rules.shortlist");
     assertDatasetRowsMatch(data.itemset_parity, datasetId, "rules.itemset_parity");
