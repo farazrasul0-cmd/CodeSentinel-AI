@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.api.v1.endpoints.research import EXPECTED_SCHEMA_VERSION, get_research_db_path
+from app.api.v1.endpoints.research_final import EXPECTED_FINAL_SCHEMA_VERSION, get_final_db_path
 from app.main import app
 
 
@@ -182,5 +183,114 @@ def test_read_only_research_api_filtering_pagination_and_existing_routes(tmp_pat
         assert client.get("/api/v1/benchmarks/experiments").status_code == 200
         assert client.post("/api/v1/research/collections").status_code == 405
         assert client.delete("/api/v1/research/collections/dev-test/provenance").status_code == 405
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _seed_final_test_warehouse(db_path: Path) -> None:
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        f"""
+        CREATE TABLE schema_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO schema_metadata VALUES ('schema_version', '{EXPECTED_FINAL_SCHEMA_VERSION}');
+
+        CREATE TABLE final_runs (
+            run_id TEXT PRIMARY KEY, schema_version TEXT NOT NULL, status TEXT NOT NULL,
+            evidence_scope TEXT NOT NULL, freeze_sha256 TEXT NOT NULL,
+            freeze_git_commit TEXT NOT NULL, manifest_sha256 TEXT NOT NULL, created_at_utc TEXT NOT NULL
+        );
+        INSERT INTO final_runs VALUES (
+            'phase11-final-test', '{EXPECTED_FINAL_SCHEMA_VERSION}', 'completed',
+            'final_holdout', 'freeze123', 'commit123', 'manifest123', '2026-12-24T00:00:00Z'
+        );
+
+        CREATE TABLE final_model_metrics (
+            run_id TEXT NOT NULL, dataset_id TEXT NOT NULL, model_id TEXT NOT NULL,
+            display_name TEXT NOT NULL, score_type TEXT NOT NULL, is_selected_model INTEGER NOT NULL,
+            n_samples INTEGER NOT NULL, positive_count INTEGER NOT NULL, negative_count INTEGER NOT NULL,
+            positive_prevalence REAL NOT NULL, tp INTEGER NOT NULL, fp INTEGER NOT NULL,
+            tn INTEGER NOT NULL, fn INTEGER NOT NULL, average_precision REAL, roc_auc REAL,
+            accuracy REAL, balanced_accuracy REAL, precision REAL NOT NULL, recall REAL NOT NULL,
+            f1 REAL NOT NULL, mcc REAL NOT NULL, fit_time_s REAL NOT NULL, pred_time_s REAL NOT NULL,
+            PRIMARY KEY (run_id, dataset_id, model_id)
+        );
+        INSERT INTO final_model_metrics VALUES (
+            'phase11-final-test', 'kc1', 'M5_RandomForest', 'Random Forest', 'predict_proba', 1,
+            422, 65, 357, 0.154028, 23, 18, 339, 42, 0.471181, 0.8351,
+            0.85782, 0.6517, 0.560976, 0.353846, 0.433962, 0.369819, 0.12, 0.01
+        );
+
+        CREATE TABLE final_rule_results (
+            run_id TEXT NOT NULL, dataset_id TEXT NOT NULL, shortlist_rank INTEGER NOT NULL,
+            pattern_id TEXT NOT NULL, exact_rule_id TEXT, status TEXT NOT NULL, status_reason TEXT NOT NULL,
+            dev_count_x INTEGER, dev_count_x_pos INTEGER, dev_confidence REAL, dev_lift REAL,
+            test_n INTEGER NOT NULL, test_positives INTEGER NOT NULL, test_count_x INTEGER,
+            test_count_x_pos INTEGER, test_coverage REAL, test_support REAL, test_confidence REAL,
+            test_lift REAL, test_largest_group_frac REAL, test_undefined_reason TEXT NOT NULL,
+            PRIMARY KEY (run_id, dataset_id, shortlist_rank)
+        );
+        INSERT INTO final_rule_results VALUES (
+            'phase11-final-test', 'kc1', 1, 'ev(g)=HIGH & loc=HIGH => defects=1', 'exact#1',
+            'evaluated', 'ok', 216, 81, 0.375, 2.42, 422, 65, 45, 15, 0.1066, 0.0355,
+            0.333333, 2.1641, 0.0889, ''
+        );
+
+        CREATE TABLE final_effort_summary (
+            run_id TEXT NOT NULL, dataset_id TEXT NOT NULL, policy TEXT NOT NULL,
+            eligible_modules INTEGER NOT NULL, excluded_nonpositive_loc INTEGER NOT NULL,
+            eligible_loc REAL NOT NULL, budget_loc REAL NOT NULL, eligible_defective_modules INTEGER NOT NULL,
+            modules_reviewed INTEGER NOT NULL, spent_loc REAL NOT NULL, found_defective_modules REAL NOT NULL,
+            recall_at_20pct_loc REAL, PRIMARY KEY (run_id, dataset_id, policy)
+        );
+        INSERT INTO final_effort_summary VALUES (
+            'phase11-final-test', 'kc1', 'rf_score_per_loc', 422, 0, 1000.0, 200.0, 65, 101, 198.0, 28.0, 0.430769
+        );
+
+        CREATE TABLE final_effort_curves (
+            run_id TEXT NOT NULL, dataset_id TEXT NOT NULL, policy TEXT NOT NULL,
+            loc_fraction REAL NOT NULL, recall REAL,
+            PRIMARY KEY (run_id, dataset_id, policy, loc_fraction)
+        );
+        INSERT INTO final_effort_curves VALUES ('phase11-final-test', 'kc1', 'rf_score_per_loc', 0.2, 0.430769);
+
+        CREATE TABLE final_bootstrap_summary (
+            run_id TEXT NOT NULL, dataset_id TEXT NOT NULL, metric_name TEXT NOT NULL,
+            point_estimate REAL, ci_low_95 REAL, ci_high_95 REAL,
+            attempted_draws INTEGER NOT NULL, valid_draws INTEGER NOT NULL, invalid_reasons TEXT NOT NULL,
+            PRIMARY KEY (run_id, dataset_id, metric_name)
+        );
+        INSERT INTO final_bootstrap_summary VALUES (
+            'phase11-final-test', 'kc1', 'selected_minus_dummy_ap', 0.317153, 0.1849, 0.4550, 1000, 1000, ''
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_final_research_endpoint_503_and_200(tmp_path: Path) -> None:
+    missing_db = tmp_path / "missing_final.sqlite3"
+    app.dependency_overrides[get_final_db_path] = lambda: missing_db
+    try:
+        client = TestClient(app)
+        resp_503 = client.get("/api/v1/research/final/summary?dataset_id=kc1")
+        assert resp_503.status_code == 503
+        assert resp_503.json()["detail"]["error"] == "final_research_store_unavailable"
+
+        final_db = tmp_path / "final_test_warehouse.sqlite3"
+        _seed_final_test_warehouse(final_db)
+        app.dependency_overrides[get_final_db_path] = lambda: final_db
+
+        resp_200 = client.get("/api/v1/research/final/summary?dataset_id=kc1")
+        assert resp_200.status_code == 200
+        payload = resp_200.json()
+        assert payload["schema_version"] == EXPECTED_FINAL_SCHEMA_VERSION
+        assert payload["evidence_scope"] == "final_holdout"
+        assert payload["dataset_id"] == "kc1"
+        assert payload["models"][0]["model_id"] == "M5_RandomForest"
+        assert payload["effort_summaries"][0]["recall_at_20pct_loc"] == 0.430769
+        assert payload["bootstrap"][0]["valid_draws"] == 1000
+
+        assert client.get("/api/v1/research/final/summary?dataset_id=invalid").status_code == 400
     finally:
         app.dependency_overrides.clear()

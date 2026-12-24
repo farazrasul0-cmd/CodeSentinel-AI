@@ -577,3 +577,110 @@ export interface ClustersResponse {
   membership_total: number;
   memberships: ClusterMembershipRow[];
 }
+
+export interface FinalModelMetricRow {
+  run_id: string;
+  dataset_id: string;
+  model_id: string;
+  display_name: string;
+  score_type: string;
+  is_selected_model: boolean;
+  n_samples: number;
+  positive_count: number;
+  negative_count: number;
+  positive_prevalence: number;
+  tp: number;
+  fp: number;
+  tn: number;
+  fn: number;
+  average_precision: number | null;
+  roc_auc: number | null;
+  accuracy: number | null;
+  balanced_accuracy: number | null;
+  precision: number;
+  recall: number;
+  f1: number;
+  mcc: number;
+  fit_time_s: number;
+  pred_time_s: number;
+}
+
+export interface FinalRuleResultRow {
+  run_id: string;
+  dataset_id: string;
+  shortlist_rank: number;
+  pattern_id: string;
+  exact_rule_id: string | null;
+  status: string;
+  status_reason: string;
+  dev_count_x: number | null;
+  dev_count_x_pos: number | null;
+  dev_confidence: number | null;
+  dev_lift: number | null;
+  test_n: number;
+  test_positives: number;
+  test_count_x: number | null;
+  test_count_x_pos: number | null;
+  test_coverage: number | null;
+  test_support: number | null;
+  test_confidence: number | null;
+  test_lift: number | null;
+  test_largest_group_frac: number | null;
+  test_undefined_reason: string;
+}
+
+export interface FinalEffortSummaryRow {
+  run_id: string;
+  dataset_id: string;
+  policy: string;
+  eligible_modules: number;
+  excluded_nonpositive_loc: number;
+  eligible_loc: number;
+  budget_loc: number;
+  eligible_defective_modules: number;
+  modules_reviewed: number;
+  spent_loc: number;
+  found_defective_modules: number;
+  recall_at_20pct_loc: number | null;
+}
+
+export interface FinalEffortCurveRow {
+  run_id: string;
+  dataset_id: string;
+  policy: string;
+  loc_fraction: number;
+  recall: number | null;
+}
+
+export interface FinalBootstrapRow {
+  run_id: string;
+  dataset_id: string;
+  metric_name: string;
+  point_estimate: number | null;
+  ci_low_95: number | null;
+  ci_high_95: number | null;
+  attempted_draws: number;
+  valid_draws: number;
+  invalid_reasons: string;
+}
+
+export interface FinalTestSummaryResponse {
+  schema_version: string;
+  evidence_scope: string;
+  dataset_id: string;
+  run_meta: {
+    run_id: string;
+    schema_version: string;
+    status: string;
+    evidence_scope: string;
+    freeze_sha256: string;
+    freeze_git_commit: string;
+    manifest_sha256: string;
+    created_at_utc: string;
+  };
+  models: FinalModelMetricRow[];
+  rules: FinalRuleResultRow[];
+  effort_summaries: FinalEffortSummaryRow[];
+  effort_curves: FinalEffortCurveRow[];
+  bootstrap: FinalBootstrapRow[];
+}

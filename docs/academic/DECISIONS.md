@@ -77,3 +77,7 @@ Built the interactive Web Data Mining Research Dashboard in React/TypeScript/Tan
 ## Phase 10.1 · 24 December 2026
 
 Replaced the 200-row truncated rule fetch with validated full-dataset pagination (`getAllRulesForDataset`, `limit=500`, duplicate/stall/total checks), replaced hard-coded effort conclusions with dynamic `buildEffortConclusion` and `computeExactRandom20Pct`, added shared `collection_id`/`dataset_id`/ratio/pagination runtime guards, added Retry recovery on secondary endpoints, fixed narrow `390×844` navigation wrapping, and verified all 977 rendered rule fold rows across 113 patterns against `rules_fold_evaluation.csv`.
+
+## Phase 11 · 24 December 2026
+
+Committed the immutable pre-evaluation freeze (`192853d5b3e14f03b579079d2c6a6e9775c6af63`, `frozen_v1.json` SHA-256 `fb96f0e047dac99c4f1efdc3217bc5e0efcfb339418a7081405d0f36995288b3`), then executed the single official final-holdout evaluation (`phase11-final-v1`, `18,200` predictions across KC1 `422` and JM1 `2,178` holdout rows). `M5_RandomForest` beat `M0_DummyPrior` in AP on both projects (`+0.3172` KC1 95% CI `[0.1849, 0.4550]`; `+0.2054` JM1 95% CI `[0.1612, 0.2528]`), and `rf_score_per_loc` exceeded `smallest_first` at 20% LOC in point estimates (`43.08%` vs. `33.85%` KC1; `36.49%` vs. `33.41%` JM1), though both paired group-bootstrap 95% CIs spanned zero. Verified `max_abs_diff = 0.0` via `finalize-verify` and `finalize-reproduce`, and exposed results strictly read-only via `final-test-warehouse-v1.0` and `FinalTestView.tsx`.
