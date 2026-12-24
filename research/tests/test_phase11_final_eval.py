@@ -248,7 +248,7 @@ def test_phase11_freeze_is_label_blind_and_finalize_guards_work(tmp_path: Path) 
     assert repro["reproduced"] is True
 
     # Re-entry blocked even under a new run_id
-    with pytest.raises(RuntimeError, match="already completed"):
+    with pytest.raises(RuntimeError, match="fail-closed guard"):
         finalize_evaluation(
             freeze_path=tmp_path / "f1.json",
             expected_freeze_sha256=fast_sha,
@@ -274,6 +274,89 @@ def test_phase11_freeze_is_label_blind_and_finalize_guards_work(tmp_path: Path) 
         )
     lock_file.unlink()
 
-    # Ingest into separate final warehouse
+    # Ingest into separate final warehouse and refuse overwrite of existing DB
     wh = ingest_final_run_to_warehouse(p1.runs_dir / "syn-final-1", db_path=tmp_path / "final_wh.sqlite3", paths=p1)
     assert wh["ingested"] is True
+    with pytest.raises(FileExistsError, match="Refusing to overwrite existing database"):
+        ingest_final_run_to_warehouse(p1.runs_dir / "syn-final-1", db_path=tmp_path / "final_wh.sqlite3", paths=p1)
+
+
+def test_phase11_fail_closed_interruption_and_artifact_only_verification(tmp_path: Path) -> None:
+    p_int = _write_synthetic_workspace(tmp_path / "w_int", flip_holdout_labels=False)
+    f_int = prepare_freeze(paths=p_int, out_config=tmp_path / "f_int.json", out_rationale=tmp_path / "r_int.md", verify_upstream_md5=False)
+    # Simulated kc1 in_progress interruption blocks subsequent entry
+    study_path = p_int.runs_dir / "phase11_study_record.json"
+    study_path.write_text(
+        json.dumps({"schema_version": "phase11-final-v1.0", "projects": {"kc1": {"status": "in_progress", "run_id": "prev"}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="fail-closed guard"):
+        finalize_evaluation(
+            freeze_path=tmp_path / "f_int.json",
+            expected_freeze_sha256=f_int["freeze_sha256"],
+            confirm_unlock=CONFIRM_UNLOCK_TOKEN,
+            run_id="syn-retry",
+            paths=p_int,
+            require_clean_git=False,
+            verify_upstream_md5=False,
+        )
+
+    # Run a clean synthetic evaluation and verify artifact-only verification works WITHOUT raw ARFFs
+    p_art = _write_synthetic_workspace(tmp_path / "w_art", flip_holdout_labels=False)
+    prepare_freeze(paths=p_art, out_config=tmp_path / "f_art.json", out_rationale=tmp_path / "r_art.md", verify_upstream_md5=False)
+    f_obj = json.loads((tmp_path / "f_art.json").read_text(encoding="utf-8"))
+    f_obj["uncertainty"]["n_draws"] = 20
+    (tmp_path / "f_art.json").write_text(json.dumps(f_obj), encoding="utf-8")
+    f_sha = sha256_file(tmp_path / "f_art.json")
+    run_dir = p_art.runs_dir / "syn-art"
+    finalize_evaluation(
+        freeze_path=tmp_path / "f_art.json",
+        expected_freeze_sha256=f_sha,
+        confirm_unlock=CONFIRM_UNLOCK_TOKEN,
+        run_id="syn-art",
+        paths=p_art,
+        require_clean_git=False,
+        verify_upstream_md5=False,
+    )
+    # Remove raw ARFFs to prove verify_final_run never touches raw holdout data
+    for ds_id in ("kc1", "jm1"):
+        (p_art.raw_dataset_dir(ds_id) / f"{ds_id}.arff").unlink()
+    assert verify_final_run(run_dir, paths=p_art)["verified"] is True
+
+    # Empty datasets object rejected
+    manifest_p = run_dir / "final_manifest.json"
+    orig_manifest = manifest_p.read_text(encoding="utf-8")
+    bad_empty = json.loads(orig_manifest)
+    bad_empty["datasets"] = {}
+    manifest_p.write_text(json.dumps(bad_empty), encoding="utf-8")
+    with pytest.raises(AssertionError, match="exact datasets"):
+        verify_final_run(run_dir, paths=p_art)
+
+    # Incomplete project set rejected
+    bad_one = json.loads(orig_manifest)
+    del bad_one["datasets"]["jm1"]
+    manifest_p.write_text(json.dumps(bad_one), encoding="utf-8")
+    with pytest.raises(AssertionError, match="exact datasets"):
+        verify_final_run(run_dir, paths=p_art)
+
+    # Extra/missing artifact key rejected
+    bad_art = json.loads(orig_manifest)
+    bad_art["datasets"]["kc1"]["artifacts"]["extra.csv"] = "0" * 64
+    manifest_p.write_text(json.dumps(bad_art), encoding="utf-8")
+    with pytest.raises(AssertionError, match="artifact set mismatch"):
+        verify_final_run(run_dir, paths=p_art)
+    manifest_p.write_text(orig_manifest, encoding="utf-8")
+
+    # Duplicate prediction row_id rejected (with updated manifest sha so we hit row check)
+    pred_p = run_dir / "kc1" / "final_predictions.csv"
+    orig_pred = pred_p.read_text(encoding="utf-8")
+    lines = orig_pred.splitlines()
+    pred_p.write_text("\n".join(lines + [lines[1]]) + "\n", encoding="utf-8")
+    bad_cnt = json.loads(orig_manifest)
+    bad_cnt["datasets"]["kc1"]["artifacts"]["final_predictions.csv"] = sha256_file(pred_p)
+    bad_cnt["datasets"]["kc1"]["predictions_count"] = len(lines)
+    manifest_p.write_text(json.dumps(bad_cnt), encoding="utf-8")
+    with pytest.raises(AssertionError, match="duplicate row_id"):
+        verify_final_run(run_dir, paths=p_art)
+    pred_p.write_text(orig_pred, encoding="utf-8")
+    manifest_p.write_text(orig_manifest, encoding="utf-8")

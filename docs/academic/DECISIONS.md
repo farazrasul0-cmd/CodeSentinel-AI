@@ -81,3 +81,7 @@ Replaced the 200-row truncated rule fetch with validated full-dataset pagination
 ## Phase 11 · 24 December 2026
 
 Committed the immutable pre-evaluation freeze (`192853d5b3e14f03b579079d2c6a6e9775c6af63`, `frozen_v1.json` SHA-256 `fb96f0e047dac99c4f1efdc3217bc5e0efcfb339418a7081405d0f36995288b3`), then executed the single official final-holdout evaluation (`phase11-final-v1`, `18,200` predictions across KC1 `422` and JM1 `2,178` holdout rows). `M5_RandomForest` beat `M0_DummyPrior` in AP on both projects (`+0.3172` KC1 95% CI `[0.1849, 0.4550]`; `+0.2054` JM1 95% CI `[0.1612, 0.2528]`), and `rf_score_per_loc` exceeded `smallest_first` at 20% LOC in point estimates (`43.08%` vs. `33.85%` KC1; `36.49%` vs. `33.41%` JM1), though both paired group-bootstrap 95% CIs spanned zero. Verified `max_abs_diff = 0.0` via `finalize-verify` and `finalize-reproduce`, and exposed results strictly read-only via `final-test-warehouse-v1.0` and `FinalTestView.tsx`.
+
+## Phase 11.1 · 24 December 2026
+
+Audited the existing `phase11-final-v1` CSVs (`a6a6c12b...`), logs (`task-1857`, `1868`, `1875`, `1880`, `1884`), and freeze digests (`fb96f0e0...` CRLF vs. `706e34b4...` Git LF) without rerunning evaluation or touching raw holdout data. Documented the four-attempt chronology and unretained same-workspace replay honestly, hardened `final_eval.py` (fail-closed guard, artifact-only `verify_final_run`, 10-CSV `reproduce_final_run`) and `final_warehouse.py` (refuse DB overwrite), and refined the development/final dashboard indicators and selected-model handling.

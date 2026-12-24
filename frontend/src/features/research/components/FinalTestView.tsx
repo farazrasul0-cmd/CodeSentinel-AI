@@ -42,9 +42,17 @@ export const FinalTestView: React.FC<FinalTestViewProps> = ({
   data,
   isFetching = false,
 }) => {
-  const selectedModel = data.models.find((m) => m.is_selected_model) ?? data.models[0];
-  const nTest = selectedModel?.n_samples ?? 0;
-  const nPos = selectedModel?.positive_count ?? 0;
+  const selectedModels = data.models.filter((m) => m.is_selected_model);
+  const selectedModel = selectedModels.length === 1 ? selectedModels[0] : null;
+  const selectedModelStatus =
+    selectedModels.length === 1
+      ? selectedModels[0].display_name
+      : selectedModels.length === 0
+      ? "Unavailable (no selected model flagged)"
+      : `Ambiguous (${selectedModels.length} models flagged)`;
+  const refModel = selectedModel ?? data.models[0];
+  const nTest = refModel?.n_samples ?? 0;
+  const nPos = refModel?.positive_count ?? 0;
 
   const sortedEffort = useMemo(
     () =>
@@ -81,7 +89,8 @@ export const FinalTestView: React.FC<FinalTestViewProps> = ({
           </span>
         </div>
         <p className="text-emerald-200/90">
-          Single held-out evaluation (no 10-fold SD). Selected model from development: <strong>{selectedModel?.display_name ?? "M5_RandomForest"}</strong>. Bootstrap 95% CIs are conditional on the fitted pipelines and this project&apos;s predictor groups.
+          Designated final-holdout evaluation (no 10-fold SD). Selected model from development:{" "}
+          <strong>{selectedModelStatus}</strong>. Bootstrap 95% CIs are conditional on the fitted pipelines and this project&apos;s predictor groups.
         </p>
       </section>
 

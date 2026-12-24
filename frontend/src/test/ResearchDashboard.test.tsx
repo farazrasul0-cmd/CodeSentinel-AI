@@ -836,9 +836,35 @@ describe("Research views & Fixture Demo separation", () => {
       <FinalTestView datasetId="kc1" data={mockFinalPayload} />
     );
     expect(finalHtml).toContain("Phase 11 Final Hold-Out Evaluation");
+    expect(finalHtml).toContain("Designated final-holdout evaluation");
     expect(finalHtml).toContain("Random Forest");
     expect(finalHtml).toContain("0.4712");
     expect(finalHtml).toContain("43.08%");
     expect(finalHtml).toContain("15 / 45");
+
+    const noSelectedHtml = renderToStaticMarkup(
+      <FinalTestView
+        datasetId="kc1"
+        data={{
+          ...mockFinalPayload,
+          models: mockFinalPayload.models.map((m) => ({ ...m, is_selected_model: false })),
+        }}
+      />
+    );
+    expect(noSelectedHtml).toContain("Unavailable (no selected model flagged)");
+
+    const multiSelectedHtml = renderToStaticMarkup(
+      <FinalTestView
+        datasetId="kc1"
+        data={{
+          ...mockFinalPayload,
+          models: [
+            mockFinalPayload.models[0],
+            { ...mockFinalPayload.models[0], model_id: "M6_AdaBoost", display_name: "AdaBoost", is_selected_model: true },
+          ],
+        }}
+      />
+    );
+    expect(multiSelectedHtml).toContain("Ambiguous (2 models flagged)");
   });
 });

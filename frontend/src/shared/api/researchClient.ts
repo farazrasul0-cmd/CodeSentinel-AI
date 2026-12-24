@@ -612,6 +612,9 @@ export const researchApi = {
     if (data.dataset_id !== datasetId) {
       throw new ResearchApiError("VALIDATION_ERROR", `final/summary: expected dataset_id='${datasetId}', got '${data.dataset_id}'`);
     }
+    if (!Array.isArray(data.models) || data.models.length === 0 || !Array.isArray(data.effort_summaries) || data.effort_summaries.length === 0) {
+      throw new ResearchApiError("VALIDATION_ERROR", "final/summary: missing model or effort summary rows");
+    }
     assertDatasetRowsMatch(data.models, datasetId, "final/summary.models");
     assertDatasetRowsMatch(data.rules, datasetId, "final/summary.rules");
     assertDatasetRowsMatch(data.effort_summaries, datasetId, "final/summary.effort_summaries");

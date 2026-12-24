@@ -1,16 +1,14 @@
 # Academic project status
 
-**Phase 11 · PASS · 24 December 2026**
+**Phase 11.1 · PASS (Audit & Hardening) · 24 December 2026**
 
-The local branch `academic/web-data-mining` continues from Phase 10.1 (`f212530798834dd7a620b505dd2f6c5843fde9af`) through the immutable pre-evaluation freeze (`192853d5b3e14f03b579079d2c6a6e9775c6af63`, `frozen_v1.json` SHA-256 `fb96f0e047dac99c4f1efdc3217bc5e0efcfb339418a7081405d0f36995288b3`). Executed the single official final-holdout evaluation (`phase11-final-v1`, `18,200` predictions), verified `max_abs_diff = 0.0` against independent recomputation (`finalize-verify`) and isolated clean reproduction (`finalize-reproduce`), ingested into `final-test-warehouse-v1.0` (`final_test_warehouse.sqlite3`), and exposed via read-only `GET /api/v1/research/final/summary` and `FinalTestView.tsx`.
+Completed the Phase 11.1 read-only evidence audit and prospective engineering hardening on `academic/web-data-mining` (original `phase11-final-v1` and `final_test_warehouse.sqlite3` preserved untouched). Independent audit confirmed saved numerical consistency across all 20 CSVs (`a6a6c12b...`, `18,200` predictions), reconstructed the 4-attempt chronology (`c5e4adc6` -> `6abb24e0` -> `f0727e63` -> `192853d5`) with honest single-use and same-workspace reproduction limitations, hardened `final_eval.py` (`finalize_evaluation` fail-closed guard, artifact-only `verify_final_run`, 10-CSV `reproduce_final_run`) and `final_warehouse.py` (no overwrite), and updated the dashboard (`final_holdout_excluded (development views)`, `Final Run: phase11-final-v1`, gated status badge, explicit selected-model checks).
 
-Working CLI commands:
-- `python -m ml_engine.research finalize --protocol research/configs/frozen_v1.json --confirm-open-final-holdout --expected-freeze-sha256 fb96f0e047dac99c4f1efdc3217bc5e0efcfb339418a7081405d0f36995288b3 --run-id phase11-final-v1`
-- `python -m ml_engine.research finalize-verify --run-id phase11-final-v1`
-- `python -m ml_engine.research finalize-reproduce --run-id phase11-final-v1`
-- `python -m ml_engine.research final-warehouse --run-id phase11-final-v1`
+Read-only audit & viewing commands (do not re-run evaluation):
 - `python -m ml_engine.research warehouse verify --collection-id dev-v1`
+- `python -m ml_engine.research warehouse reconcile --collection-id dev-v1`
+- `python -m ml_engine.research finalize-verify --run-dir research/runs/phase11-final-v1` (artifact-only check; never re-run `finalize` on real data)
 
-[Dashboard Guide](DASHBOARD.md) · [Final Freeze](FINAL_FREEZE.md) · [Warehouse & API](WAREHOUSE_AND_API.md) · [Clustering](CLUSTERING.md) · [Review effort & SHAP](REVIEW_EFFORT_AND_SHAP.md) · [Association rules](ASSOCIATION_RULES.md) · [Experiments](EXPERIMENTS.md) · [Model comparison](MODEL_COMPARISON.md) · [Protocol](PROTOCOL.md) · [Decisions](DECISIONS.md) · [Evidence register](EVIDENCE.md) · [Phase 11](phases/11.md)
+[Dashboard Guide](DASHBOARD.md) · [Final Freeze](FINAL_FREEZE.md) · [Warehouse & API](WAREHOUSE_AND_API.md) · [Clustering](CLUSTERING.md) · [Review effort & SHAP](REVIEW_EFFORT_AND_SHAP.md) · [Association rules](ASSOCIATION_RULES.md) · [Experiments](EXPERIMENTS.md) · [Model comparison](MODEL_COMPARISON.md) · [Protocol](PROTOCOL.md) · [Decisions](DECISIONS.md) · [Evidence register](EVIDENCE.md) · [Phase 11](phases/11.md) · [Phase 11.1](phases/11.1.md)
 
 Next step: Phase 12 — final report synthesis and presentation packaging.
