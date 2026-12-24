@@ -360,3 +360,51 @@ def test_phase11_fail_closed_interruption_and_artifact_only_verification(tmp_pat
         verify_final_run(run_dir, paths=p_art)
     pred_p.write_text(orig_pred, encoding="utf-8")
     manifest_p.write_text(orig_manifest, encoding="utf-8")
+
+
+def test_verify_final_run_receipt_bom_and_rejection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    p_art = _write_synthetic_workspace(tmp_path / "w_bom", flip_holdout_labels=False)
+    prepare_freeze(paths=p_art, out_config=tmp_path / "f_bom.json", out_rationale=tmp_path / "r_bom.md", verify_upstream_md5=False)
+    f_obj = json.loads((tmp_path / "f_bom.json").read_text(encoding="utf-8"))
+    f_obj["uncertainty"]["n_draws"] = 10
+    (tmp_path / "f_bom.json").write_text(json.dumps(f_obj), encoding="utf-8")
+    f_sha = sha256_file(tmp_path / "f_bom.json")
+    run_dir = p_art.runs_dir / "syn-bom"
+    finalize_evaluation(
+        freeze_path=tmp_path / "f_bom.json",
+        expected_freeze_sha256=f_sha,
+        confirm_unlock=CONFIRM_UNLOCK_TOKEN,
+        run_id="syn-bom",
+        paths=p_art,
+        require_clean_git=False,
+        verify_upstream_md5=False,
+    )
+    for ds_id in ("kc1", "jm1"):
+        (p_art.raw_dataset_dir(ds_id) / f"{ds_id}.arff").unlink()
+
+    # Ensure verify_final_run never touches parse_arff
+    import ml_engine.research.final_eval as fe_mod
+    monkeypatch.setattr(fe_mod, "parse_arff", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("raw ARFF read forbidden")))
+
+    receipt_p = p_art.runs_dir / "phase11_freeze_receipt.json"
+    receipt_json = json.dumps({"schema_version": "phase11-freeze-receipt-v1.0", "freeze_sha256": f_sha})
+
+    # 1. Plain UTF-8 receipt passes
+    receipt_p.write_bytes(receipt_json.encode("utf-8"))
+    assert verify_final_run(run_dir, paths=p_art)["verified"] is True
+
+    # 2. UTF-8 with BOM (EF BB BF) passes and preserves original bytes
+    bom_bytes = b"\xef\xbb\xbf" + receipt_json.encode("utf-8")
+    receipt_p.write_bytes(bom_bytes)
+    assert verify_final_run(run_dir, paths=p_art)["verified"] is True
+    assert receipt_p.read_bytes() == bom_bytes
+
+    # 3. Malformed JSON rejected
+    receipt_p.write_bytes(b"\xef\xbb\xbf{bad json")
+    with pytest.raises(json.JSONDecodeError):
+        verify_final_run(run_dir, paths=p_art)
+
+    # 4. Mismatched freeze_sha256 rejected
+    receipt_p.write_bytes(b"\xef\xbb\xbf" + json.dumps({"freeze_sha256": "0" * 64}).encode("utf-8"))
+    with pytest.raises(AssertionError, match="disagrees"):
+        verify_final_run(run_dir, paths=p_art)

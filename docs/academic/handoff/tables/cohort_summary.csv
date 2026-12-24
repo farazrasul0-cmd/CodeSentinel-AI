@@ -1,0 +1,3 @@
+dataset_id,openml_id,version,raw_rows,dev_rows,dev_positives,dev_groups,final_rows,final_positives,final_groups,source_manifests
+kc1,1067,1,2109,1687,261,955,422,65,237,kc1.manifest.json; kc1.partition.manifest.json
+jm1,1053,1,10885,8707,1684,7065,2178,422,1759,jm1.manifest.json; jm1.partition.manifest.json

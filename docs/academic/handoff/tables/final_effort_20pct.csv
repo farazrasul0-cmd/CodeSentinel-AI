@@ -1,0 +1,11 @@
+run_id,evidence_scope,dataset_id,policy,eligible_modules,excluded_nonpositive_loc,eligible_loc,budget_loc,eligible_defective_modules,modules_reviewed,spent_loc,found_defective_modules,recall_at_20pct_loc
+phase11-final-v1,final_holdout,kc1,rf_score_per_loc,422,0,8509.0,1701.8000000000002,65,101,1686.0,28,0.4307692307692308
+phase11-final-v1,final_holdout,kc1,rf_raw_score,422,0,8509.0,1701.8000000000002,65,24,1578.0,15,0.23076923076923078
+phase11-final-v1,final_holdout,kc1,smallest_first,422,0,8509.0,1701.8000000000002,65,276,1695.0,22,0.3384615384615385
+phase11-final-v1,final_holdout,kc1,largest_first,422,0,8509.0,1701.8000000000002,65,11,1630.0,6,0.09230769230769231
+phase11-final-v1,final_holdout,kc1,random_baseline,422,0,8509.0,1701.8000000000002,65,84,1668.366,12.748,0.19612307692307693
+phase11-final-v1,final_holdout,jm1,rf_score_per_loc,2178,0,87265.0,17453.0,422,782,17446.0,154,0.36492890995260663
+phase11-final-v1,final_holdout,jm1,rf_raw_score,2178,0,87265.0,17453.0,422,122,17362.0,63,0.14928909952606634
+phase11-final-v1,final_holdout,jm1,smallest_first,2178,0,87265.0,17453.0,422,1274,17431.0,141,0.3341232227488152
+phase11-final-v1,final_holdout,jm1,largest_first,2178,0,87265.0,17453.0,422,65,17334.0,31,0.07345971563981042
+phase11-final-v1,final_holdout,jm1,random_baseline,2178,0,87265.0,17453.0,422,434,17393.166,83.991,0.1990308056872038

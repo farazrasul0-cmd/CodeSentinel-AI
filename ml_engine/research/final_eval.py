@@ -1238,8 +1238,10 @@ def verify_final_run(
 
     receipt_path = resolved.runs_dir / "phase11_freeze_receipt.json"
     if receipt_path.exists():
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        if receipt.get("freeze_sha256") and manifest.get("freeze_sha256") != receipt.get("freeze_sha256"):
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(receipt, dict) or not receipt.get("freeze_sha256"):
+            raise AssertionError("phase11_freeze_receipt.json missing freeze_sha256")
+        if manifest.get("freeze_sha256") != receipt.get("freeze_sha256"):
             raise AssertionError("final_manifest.json freeze_sha256 disagrees with phase11_freeze_receipt.json")
 
     datasets = manifest.get("datasets")
