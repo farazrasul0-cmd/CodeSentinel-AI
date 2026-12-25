@@ -5,10 +5,9 @@ from pathlib import Path
 
 import joblib
 import pytest
+from ml_engine import train
 from ml_engine.data.nasa_promise_dataset import FEATURE_NAMES, generate_benchmark_dataset
 from ml_engine.models.defect_predictor import SERIALIZED_MODEL_PATH, DefectPredictor
-
-from ml_engine import train
 
 
 def test_demo_identity_and_unknown_history():
