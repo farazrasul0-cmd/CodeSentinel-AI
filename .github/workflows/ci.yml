@@ -2,9 +2,9 @@ name: CI / CD Verification Pipeline
 
 on:
   push:
-    branches: [ main, master, develop ]
+    branches: [ main, master, develop, academic/web-data-mining ]
   pull_request:
-    branches: [ main, master, develop ]
+    branches: [ main, master, develop, academic/web-data-mining ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,26 +23,29 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: |
+            backend/requirements*.txt
+            backend/constraints-py312.txt
 
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt
-          pip install -r backend/requirements-dev.txt
+          python -m pip install -c backend/constraints-py312.txt -r backend/requirements.txt -r backend/requirements-dev.txt
 
       - name: Lint Codebase (Ruff)
         run: |
-          ruff check backend ml_engine
+          ruff check backend ml_engine research
 
       - name: Static Type Check (Mypy)
         run: |
           cd backend
           mypy app
+          mypy --follow-imports=silent ../ml_engine/research
 
-      - name: Execute Automated Test Suite (Unit & Integration)
+      - name: Execute Automated Test Suite (Unit, Integration & Research)
         run: |
           cd backend
-          pytest -v tests/unit tests/integration/test_scorecard_and_benchmarks_api.py tests/integration/test_exports_and_webhooks_api.py tests/integration/test_e2e_pipeline.py
+          pytest -v tests/unit tests/integration ../research/tests
 
   frontend-verification:
     name: Frontend Quality & Production Build

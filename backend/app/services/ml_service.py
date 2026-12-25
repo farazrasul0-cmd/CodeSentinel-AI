@@ -32,11 +32,17 @@ class MLDefectService:
         )
 
     def predict_file(self, metric: FileMetric | dict[str, Any], report_id: str = "") -> DefectPrediction:
-        """Predicts defect probability and generates TreeSHAP factors for a single file."""
+        """Computes a demo risk score and generates TreeSHAP factors for a single file."""
         feat = self.predictor.extract_features(metric)
-        prob, tier_str = self.predictor.predict_single(metric)
+        raw = float(self.predictor.predict_proba(feat)[0])
+        prob, tier_str = self.predictor.score_and_tier(raw)
 
         shap_explanation = self.explainer.explain(feat, prob)
+
+        shap_explanation["raw_model_score"] = raw
+        shap_explanation["interpretation"] = "Class-1 score before display clipping. Non-causal."
+        shap_explanation["evidence_type"] = self.predictor.provenance["evidence_type"]
+        shap_explanation["model_sha256"] = self.predictor.provenance["sha256"]
 
         file_path = (
             getattr(metric, "file_path", "")
@@ -56,7 +62,7 @@ class MLDefectService:
     def predict_batch(
         self, metrics: list[FileMetric | dict[str, Any]], report_id: str = ""
     ) -> list[DefectPrediction]:
-        """Predicts defect probabilities and explanations for a list of file metrics."""
+        """Computes demo risk scores and explanations for a list of file metrics."""
         predictions: list[DefectPrediction] = []
         for m in metrics:
             pred = self.predict_file(m, report_id=report_id)

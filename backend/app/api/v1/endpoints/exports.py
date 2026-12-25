@@ -29,12 +29,7 @@ async def export_report_sarif(
             detail=f"Report {report_id} not found",
         )
 
-    scorecard = ScoringService.calculate_scores(
-        file_metrics=report.file_metrics,
-        issues=report.issues,
-        reviews=report.review_comments,
-        defect_predictions=report.defect_predictions,
-    )
+    scorecard = ScoringService.for_report(report)
 
     return ExportService.generate_sarif(report, scorecard)
 
@@ -53,12 +48,7 @@ async def export_report_markdown(
             detail=f"Report {report_id} not found",
         )
 
-    scorecard = ScoringService.calculate_scores(
-        file_metrics=report.file_metrics,
-        issues=report.issues,
-        reviews=report.review_comments,
-        defect_predictions=report.defect_predictions,
-    )
+    scorecard = ScoringService.for_report(report)
 
     repo_name = "Repository"
     if report.job_id:
@@ -86,12 +76,7 @@ async def export_report_html(
             detail=f"Report {report_id} not found",
         )
 
-    scorecard = ScoringService.calculate_scores(
-        file_metrics=report.file_metrics,
-        issues=report.issues,
-        reviews=report.review_comments,
-        defect_predictions=report.defect_predictions,
-    )
+    scorecard = ScoringService.for_report(report)
 
     repo_name = "Repository"
     if report.job_id:

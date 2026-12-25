@@ -10,6 +10,8 @@ from app.api.v1.endpoints import (
     health,
     reports,
     repositories,
+    research,
+    research_final,
     reviews,
     scorecard,
     webhooks,
@@ -27,3 +29,5 @@ api_router.include_router(scorecard.router)
 api_router.include_router(benchmarks.router)
 api_router.include_router(exports.router)
 api_router.include_router(webhooks.router)
+api_router.include_router(research.router)
+api_router.include_router(research_final.router)

@@ -1,0 +1,11 @@
+run_id,evidence_scope,dataset_id,shortlist_rank,pattern_id,training_fold_count,evaluable_val_folds,median_val_confidence,median_val_lift
+phase06-dev,development_only,kc1,1,d=HIGH & ev(g)=HIGH & loc=HIGH => defects=1,10,10,0.410714,2.661401
+phase06-dev,development_only,kc1,2,e=HIGH & ev(g)=HIGH & loc=HIGH => defects=1,10,10,0.410714,2.661401
+phase06-dev,development_only,kc1,3,ev(g)=HIGH & loc=HIGH & v(g)=HIGH => defects=1,10,10,0.410714,2.661401
+phase06-dev,development_only,kc1,4,ev(g)=HIGH & loc=HIGH => defects=1,10,10,0.410714,2.661401
+phase06-dev,development_only,kc1,5,d=HIGH & ev(g)=HIGH & v(g)=HIGH => defects=1,10,10,0.396429,2.569093
+phase06-dev,development_only,jm1,1,ev(g)=HIGH & loc=HIGH & v(g)=HIGH => defects=1,10,10,0.387402,2.0062
+phase06-dev,development_only,jm1,2,d=LOW & loc=HIGH => defects=1,10,10,0.380987,1.964967
+phase06-dev,development_only,jm1,3,d=LOW & e=LOW & loc=HIGH => defects=1,10,10,0.380987,1.963522
+phase06-dev,development_only,jm1,4,d=LOW & loc=HIGH & v=LOW => defects=1,10,10,0.380987,1.963522
+phase06-dev,development_only,jm1,5,e=LOW & loc=HIGH & v=LOW => defects=1,10,10,0.380987,1.963522

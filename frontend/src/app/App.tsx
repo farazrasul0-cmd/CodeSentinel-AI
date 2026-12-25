@@ -1,6 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  BarChart3,
   BookOpen,
   FileCode,
   FlaskConical,
@@ -13,15 +15,28 @@ import {
 import { QualityOverviewDashboard } from "../features/quality-overview/QualityOverviewDashboard";
 import { RepositoryOnboarding } from "../features/repository-onboarding/RepositoryOnboarding";
 import { AcademicBenchmarksViewer } from "../features/benchmarks/AcademicBenchmarksViewer";
+import { ResearchDashboard } from "../features/research/ResearchDashboard";
 import { DEMO_REPORTS } from "../shared/data/demoReports";
 import { api } from "../shared/api/client";
 import { AnalysisJob, AnalysisReport } from "../shared/types";
 
-type ActiveTab = "scanner" | "scorecard" | "benchmarks";
+type ActiveTab = "scanner" | "scorecard" | "research" | "benchmarks";
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("scanner");
   const [activeReport, setActiveReport] = useState<AnalysisReport | null>(null);
+  const queryClient = useMemo(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            staleTime: 30_000,
+            refetchOnWindowFocus: false,
+          },
+        },
+      }),
+    []
+  );
 
   const handleAnalysisComplete = async (job: AnalysisJob) => {
     try {
@@ -40,17 +55,18 @@ export const App: React.FC = () => {
 
   const handleOpenScorecard = () => {
     if (!activeReport) {
-      // If no report has been generated yet in this session, load the default verified report
+      // If no report has been generated yet in this session, load the default illustrative preset
       setActiveReport(DEMO_REPORTS["fastapi-realworld-example"]);
     }
     setActiveTab("scorecard");
   };
 
   return (
+    <QueryClientProvider client={queryClient}>
     <div className="min-h-screen flex flex-col bg-[#0b0f19] text-gray-100 font-sans selection:bg-pink-500 selection:text-white">
       {/* Top Navbar */}
       <header className="fixed top-0 left-0 right-0 z-50 backdrop-blur-xl border-b transition-all duration-300 bg-gray-950/90 border-gray-800 shadow-xl">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center h-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap justify-between items-center gap-y-2 py-2 sm:py-0 sm:h-16">
           {/* Brand / Logo */}
           <div className="flex items-center gap-3">
             <button
@@ -78,7 +94,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* Functional Navigation Tabs */}
-          <nav className="flex items-center space-x-1 sm:space-x-2">
+          <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1 sm:gap-2">
             {/* Scanner Tab */}
             <button
               type="button"
@@ -107,7 +123,21 @@ export const App: React.FC = () => {
               <span>Live Scorecard</span>
             </button>
 
-            {/* Academic Benchmarks Tab */}
+            {/* Research Dashboard Tab */}
+            <button
+              type="button"
+              onClick={() => setActiveTab("research")}
+              className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
+                activeTab === "research"
+                  ? "bg-white/10 text-white shadow-sm"
+                  : "text-gray-300 hover:text-white hover:bg-white/5"
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Research</span>
+            </button>
+
+            {/* Fixture Demo Tab */}
             <button
               type="button"
               onClick={() => setActiveTab("benchmarks")}
@@ -117,8 +147,8 @@ export const App: React.FC = () => {
                   : "text-gray-300 hover:text-white hover:bg-white/5"
               }`}
             >
-              <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden md:inline">Academic</span> Benchmarks
+              <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+              <span>Fixture Demo</span>
             </button>
 
             {/* GitHub External Link */}
@@ -136,7 +166,7 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Content Spacer */}
-      <div className="pt-16 flex-grow">
+      <div className="pt-24 sm:pt-16 flex-grow">
         {activeTab === "scanner" && (
           <RepositoryOnboarding
             onAnalysisComplete={handleAnalysisComplete}
@@ -144,6 +174,8 @@ export const App: React.FC = () => {
             onOpenBenchmarks={() => setActiveTab("benchmarks")}
           />
         )}
+
+        {activeTab === "research" && <ResearchDashboard />}
 
         {activeTab === "benchmarks" && (
           <AcademicBenchmarksViewer onBack={() => setActiveTab("scanner")} />
@@ -164,7 +196,7 @@ export const App: React.FC = () => {
 
                 <div className="flex items-center gap-2 text-xs text-gray-400 font-mono">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  Live Scorecard Mode
+                  {activeReport?.id.startsWith("demo-report-") ? "Illustrative preset" : "Scanner scorecard"}
                 </div>
               </div>
 
@@ -181,7 +213,7 @@ export const App: React.FC = () => {
                   <Shield className="w-12 h-12 text-gray-500 mx-auto mb-3" />
                   <h3 className="text-gray-200 font-bold text-base mb-1">No Active Report Selected</h3>
                   <p className="text-xs text-gray-400 mb-6">
-                    Analyze a repository in the Scanner or load an empirical baseline report.
+                    Analyze a repository in the Scanner or load a demonstration report.
                   </p>
                   <button
                     type="button"
@@ -213,7 +245,7 @@ export const App: React.FC = () => {
                   CodeSentinel AI &mdash; Academic Research &amp; Software Quality Platform &copy; 2026
                 </p>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Multi-engine static analysis, TreeSHAP defect forecasting, and hybrid code review
+                  Multi-engine static analysis, TreeSHAP demo explanations, and hybrid code review
                 </p>
               </div>
             </div>
@@ -254,5 +286,6 @@ export const App: React.FC = () => {
         </div>
       </footer>
     </div>
+    </QueryClientProvider>
   );
 };

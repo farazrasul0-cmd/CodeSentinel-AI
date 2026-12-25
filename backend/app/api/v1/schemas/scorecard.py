@@ -10,7 +10,7 @@ class RadarAxisPoint(BaseModel):
     """Data point for Recharts Radar Chart visualization."""
     axis: str = Field(..., description="Name of the quality dimension")
     value: float = Field(..., ge=0.0, le=100.0, description="Normalized score 0-100")
-    benchmark_value: float = Field(default=75.0, description="Industry/Academic benchmark baseline")
+    benchmark_value: float = Field(default=75.0, description="Illustrative reference")
 
 
 class PillarScore(BaseModel):
@@ -36,6 +36,11 @@ class RecommendationItem(BaseModel):
 
 class RadarScorecardResponse(BaseModel):
     """Composite Multi-Dimensional Quality Scorecard response."""
+    scoring_version: str
+    stored_version: str
+    evidence_type: str = "heuristic_estimate"
+    model_provenance: dict
+    reference_type: str = "illustrative radar values and heuristic percentiles"
     report_id: str
     overall_score: float = Field(..., ge=0.0, le=100.0)
     grade: Literal["A", "B", "C", "D", "F"]

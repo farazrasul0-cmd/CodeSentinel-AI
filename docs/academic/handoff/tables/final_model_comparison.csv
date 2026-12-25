@@ -1,0 +1,15 @@
+run_id,evidence_scope,dataset_id,model_id,display_name,score_type,is_selected_model,n_samples,positive_count,negative_count,positive_prevalence,tp,fp,tn,fn,average_precision,roc_auc,accuracy,balanced_accuracy,precision,recall,f1,mcc,fit_time_s,pred_time_s
+phase11-final-v1,final_holdout,kc1,M0_DummyPrior,Dummy (Prior),probability,False,422,65,357,0.154028,0,0,357,65,0.154028,0.5,0.845972,0.5,0.0,0.0,0.0,0.0,0.04287,0.000992
+phase11-final-v1,final_holdout,kc1,M1_DecisionTree,Decision Tree (Entropy),probability,False,422,65,357,0.154028,23,43,314,42,0.276825,0.621569,0.798578,0.616699,0.348485,0.353846,0.351145,0.231948,0.014799,0.001764
+phase11-final-v1,final_holdout,kc1,M2_GaussianNB,Gaussian Naive Bayes,probability,False,422,65,357,0.154028,25,30,327,40,0.404548,0.821655,0.834123,0.650291,0.454545,0.384615,0.416667,0.322284,0.005035,0.001322
+phase11-final-v1,final_holdout,kc1,M3_KNN5,"k-NN (k=5, Scaled)",probability,False,422,65,357,0.154028,20,24,333,45,0.284057,0.674962,0.836493,0.620233,0.454545,0.307692,0.366972,0.284035,0.009425,0.11688
+phase11-final-v1,final_holdout,kc1,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",decision_function,False,422,65,357,0.154028,13,5,352,52,0.411776,0.682849,0.864929,0.592997,0.722222,0.2,0.313253,0.332249,0.05922,0.049602
+phase11-final-v1,final_holdout,kc1,M5_RandomForest,Random Forest (200),probability,True,422,65,357,0.154028,23,18,339,42,0.471181,0.8351,0.85782,0.651713,0.560976,0.353846,0.433962,0.369819,0.580681,0.040923
+phase11-final-v1,final_holdout,kc1,M6_AdaBoost,AdaBoost (100 Stumps),probability,False,422,65,357,0.154028,13,9,348,52,0.410893,0.787804,0.85545,0.587395,0.590909,0.2,0.298851,0.283835,0.255633,0.03292
+phase11-final-v1,final_holdout,jm1,M0_DummyPrior,Dummy (Prior),probability,False,2178,422,1756,0.193756,0,0,1756,422,0.193756,0.5,0.806244,0.5,0.0,0.0,0.0,0.0,0.014302,0.000981
+phase11-final-v1,final_holdout,jm1,M1_DecisionTree,Decision Tree (Entropy),probability,False,2178,422,1756,0.193756,126,236,1520,296,0.289124,0.638145,0.755739,0.582091,0.348066,0.298578,0.321429,0.174314,0.112717,0.001642
+phase11-final-v1,final_holdout,jm1,M2_GaussianNB,Gaussian Naive Bayes,probability,False,2178,422,1756,0.193756,53,71,1685,369,0.322543,0.651272,0.79798,0.54258,0.427419,0.125592,0.194139,0.145258,0.017092,0.001676
+phase11-final-v1,final_holdout,jm1,M3_KNN5,"k-NN (k=5, Scaled)",probability,False,2178,422,1756,0.193756,101,101,1655,321,0.323373,0.677077,0.806244,0.59091,0.5,0.239336,0.323718,0.247736,0.017826,0.057772
+phase11-final-v1,final_holdout,jm1,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",decision_function,False,2178,422,1756,0.193756,33,25,1731,389,0.343745,0.606697,0.809917,0.531981,0.568966,0.078199,0.1375,0.157022,2.185951,1.15705
+phase11-final-v1,final_holdout,jm1,M5_RandomForest,Random Forest (200),probability,True,2178,422,1756,0.193756,63,61,1695,359,0.39913,0.730526,0.807163,0.557276,0.508065,0.149289,0.230769,0.195392,2.650914,0.139641
+phase11-final-v1,final_holdout,jm1,M6_AdaBoost,AdaBoost (100 Stumps),probability,False,2178,422,1756,0.193756,27,23,1733,395,0.349911,0.700276,0.808081,0.525442,0.54,0.063981,0.114407,0.134283,0.880371,0.052855

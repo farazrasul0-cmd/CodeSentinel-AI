@@ -15,6 +15,8 @@ export const DEMO_REPORTS: Record<string, AnalysisReport> = {
     total_classes: 34,
     technical_debt_minutes: 25,
     summary_metadata: {
+      evidence_type: "unverified_legacy",
+      source: "illustrative preset",
       primary_language: "Python",
       cyclomatic_density: 0.12,
       risk_tier: "LOW",
@@ -97,7 +99,7 @@ export const DEMO_REPORTS: Record<string, AnalysisReport> = {
           base_value: 0.12,
           predicted_probability: 0.18,
           dominant_factor: "Cognitive Complexity",
-          summary: "Moderate conditional nesting contributes +0.05 to probability.",
+          summary: "Illustrative preset attribution. No measured risk available.",
           factors: [
             {
               feature_name: "cognitive_complexity",
@@ -121,7 +123,7 @@ export const DEMO_REPORTS: Record<string, AnalysisReport> = {
           base_value: 0.12,
           predicted_probability: 0.08,
           dominant_factor: "Strong Test Coverage",
-          summary: "High unit test density lowers predicted defect probability by -0.04.",
+          summary: "Illustrative preset attribution. No measured risk available.",
           factors: [],
         },
       },
@@ -154,6 +156,8 @@ export const DEMO_REPORTS: Record<string, AnalysisReport> = {
     total_classes: 48,
     technical_debt_minutes: 65,
     summary_metadata: {
+      evidence_type: "unverified_legacy",
+      source: "illustrative preset",
       primary_language: "TypeScript",
       cyclomatic_density: 0.18,
       risk_tier: "MODERATE",
@@ -210,7 +214,7 @@ export const DEMO_REPORTS: Record<string, AnalysisReport> = {
           base_value: 0.14,
           predicted_probability: 0.44,
           dominant_factor: "Cyclomatic Complexity & Coupling",
-          summary: "Coupling and high SLOC elevate defect probability.",
+          summary: "Illustrative preset attribution. No measured risk available.",
           factors: [],
         },
       },
@@ -232,6 +236,8 @@ export const DEMO_REPORTS: Record<string, AnalysisReport> = {
     total_classes: 2,
     technical_debt_minutes: 180,
     summary_metadata: {
+      evidence_type: "unverified_legacy",
+      source: "illustrative preset",
       primary_language: "Python",
       cyclomatic_density: 0.28,
       risk_tier: "HIGH",
@@ -306,7 +312,7 @@ export const DEMO_REPORTS: Record<string, AnalysisReport> = {
           base_value: 0.15,
           predicted_probability: 0.86,
           dominant_factor: "CWE-89 Critical Security Finding",
-          summary: "Critical vulnerabilities dramatically elevate defect likelihood.",
+          summary: "Illustrative preset attribution. No measured risk available.",
           factors: [],
         },
       },

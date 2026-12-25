@@ -1,0 +1,35 @@
+{
+  "effort_config_version": "1.0.0",
+  "schema_version": "research-effort-config-v1.0",
+  "study_question": "RQ3: How many defective modules are found by inspecting 20% of LOC?",
+  "source_oof_run_id": "phase05-dev-v2",
+  "model_id": "M5_RandomForest",
+  "partition_protocol": "group_cv",
+  "budget_fraction": 0.20,
+  "loc_field": "loc",
+  "eligibility_rule": "finite_and_strictly_positive_loc",
+  "stopping_rule": "whole_module_prefix_stop_when_next_exceeds_budget",
+  "fractional_credit": false,
+  "tie_breaker": "ascending_row_id",
+  "policies": [
+    "rf_score_per_loc",
+    "rf_raw_score",
+    "smallest_first",
+    "largest_first",
+    "random_baseline"
+  ],
+  "random_permutations": 1000,
+  "random_seed": 42,
+  "shap": {
+    "method": "TreeExplainer",
+    "target_class": 1,
+    "score_reproduction_tolerance": 1e-12,
+    "additivity_tolerance": 1e-5,
+    "local_example_selection": {
+      "true_positive": "highest_rf_score_then_row_id",
+      "false_positive": "highest_rf_score_then_row_id",
+      "false_negative": "lowest_rf_score_then_row_id"
+    },
+    "caveat": "Correlated McCabe/Halstead features share credit; SHAP attributions are not causal."
+  }
+}

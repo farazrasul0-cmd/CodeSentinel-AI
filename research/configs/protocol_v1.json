@@ -1,0 +1,105 @@
+{
+  "protocol_version": "1.0.0",
+  "schema_version": "research-protocol-v1.0",
+  "study_title": "Software Defect Prediction and Association Rule Mining Using Software Metrics",
+  "datasets": [
+    {
+      "dataset_id": "kc1",
+      "openml_id": 1067,
+      "dataset_version": 1,
+      "independent": true
+    },
+    {
+      "dataset_id": "jm1",
+      "openml_id": 1053,
+      "dataset_version": 1,
+      "independent": true
+    }
+  ],
+  "prediction_unit": "software_module",
+  "target": {
+    "column": "defects",
+    "positive_class": {
+      "raw_label": "true",
+      "encoded": 1,
+      "meaning": "defective_module"
+    },
+    "negative_class": {
+      "raw_label": "false",
+      "encoded": 0,
+      "meaning": "non_defective_module"
+    }
+  },
+  "feature_allowlist": [
+    "loc",
+    "v(g)",
+    "ev(g)",
+    "iv(g)",
+    "n",
+    "v",
+    "l",
+    "d",
+    "i",
+    "e",
+    "b",
+    "t",
+    "lOCode",
+    "lOComment",
+    "lOBlank",
+    "locCodeAndComment",
+    "uniq_Op",
+    "uniq_Opnd",
+    "total_Op",
+    "total_Opnd",
+    "branchCount"
+  ],
+  "excluded_fields": [
+    "defects",
+    "row_id",
+    "source_row_index",
+    "group_id",
+    "predictor_fingerprint",
+    "exact_row_fingerprint"
+  ],
+  "scanner_separation": {
+    "scanner_feature_count": 9,
+    "academic_feature_count": 21,
+    "note": "Module-level NASA metrics are strictly separate from the 9 file-level scanner features."
+  },
+  "seed": 42,
+  "primary_split": {
+    "method": "StratifiedGroupKFold",
+    "n_splits": 5,
+    "shuffle": true,
+    "random_state": 42,
+    "holdout_fold_index": 0,
+    "holdout_status": "LOCKED_UNTIL_PHASE_11",
+    "group_key": "group_id"
+  },
+  "development_cv": {
+    "method": "StratifiedGroupKFold",
+    "target_n_splits": 10,
+    "fallback_n_splits": [5, 3],
+    "shuffle": true,
+    "random_state": 42,
+    "group_key": "group_id"
+  },
+  "conventional_cv_comparator": {
+    "method": "StratifiedKFold",
+    "n_splits_policy": "match_development_cv",
+    "shuffle": true,
+    "random_state": 42,
+    "purpose": "RQ5_duplicate_leakage_comparator_only"
+  },
+  "evaluation": {
+    "primary_metric": "average_precision",
+    "secondary_metrics": ["f1", "recall", "precision", "roc_auc"],
+    "natural_prevalence_preserved": true,
+    "resampling": "none"
+  },
+  "deferred_preprocessing": {
+    "imputation": "training_fold_median_with_optional_missing_indicator",
+    "scaling": "training_fold_standard_scaler_for_distance_and_margin_models",
+    "association_binning": "training_fold_tertiles_only"
+  }
+}

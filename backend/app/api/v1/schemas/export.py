@@ -76,6 +76,7 @@ class SarifResult(BaseModel):
 
 
 class SarifRun(BaseModel):
+    properties: dict[str, Any] = Field(default_factory=dict)
     tool: SarifTool
     results: list[SarifResult] = Field(default_factory=list)
 

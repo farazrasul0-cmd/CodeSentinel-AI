@@ -26,6 +26,18 @@ from app.infrastructure.db.models.review_comment import ReviewComment
 from app.services.scoring_service import QualityScorecard, ScoringService
 
 
+def evidence_note(report: AnalysisReport) -> str:
+    metadata = report.summary_metadata or {}
+    model = metadata.get("model", {})
+    return (
+        f"Heuristic estimate • {ScoringService.VERSION} • stored version "
+        f"{metadata.get('scoring_version', 'unverified_legacy')} • "
+        f"File risk: {model.get('evidence_type', 'unverified_legacy')} "
+        f"{model.get('version', 'unknown')} ({model.get('source', 'unknown')}). "
+        "Uncalibrated scores. TreeSHAP describes model associations only."
+    )
+
+
 class SarifExporter:
     """Builder for OASIS SARIF v2.1.0 log files."""
 
@@ -55,7 +67,7 @@ class SarifExporter:
             )
         )
 
-        return SarifLog(runs=[SarifRun(tool=tool, results=results)])
+        return SarifLog(runs=[SarifRun(tool=tool, results=results, properties={"evidence": evidence_note(report)})])
 
     @staticmethod
     def _map_issue(
@@ -120,10 +132,10 @@ class SarifExporter:
         if rule_id not in rules_map:
             rules_map[rule_id] = SarifReportingDescriptor(
                 id=rule_id,
-                name="High Defect Probability",
-                shortDescription=SarifMessage(text="High Defect Probability Predicted by ML"),
+                name="High Demo Risk Score",
+                shortDescription=SarifMessage(text="High Demo Risk Score Predicted by ML"),
                 fullDescription=SarifMessage(
-                    text="The module has high complexity and change churn, indicating high likelihood of containing software defects."
+                    text="The scanner score crosses a heuristic threshold. Empirical defect incidence is unknown."
                 ),
                 defaultConfiguration={"level": "warning"},
             )
@@ -133,7 +145,7 @@ class SarifExporter:
                 ruleId=rule_id,
                 level="error" if tier == "CRITICAL" else "warning",
                 message=SarifMessage(
-                    text=f"TreeSHAP Defect Predictor: {prob:.0%} defect probability (Risk Tier: {tier})."
+                    text=f"TreeSHAP Defect Predictor: {prob:.0%} demo risk score (Risk Tier: {tier})."
                 ),
                 locations=[
                     SarifLocation(
@@ -162,7 +174,7 @@ class SarifExporter:
                 name="AI Code Review Finding",
                 shortDescription=SarifMessage(text="Triangulated AI Code Review Finding"),
                 fullDescription=SarifMessage(
-                    text="Identified by hybrid AST, ML risk, and LLM semantic triangulation."
+                    text="Scanner review suggestion. Requires manual confirmation."
                 ),
                 defaultConfiguration={"level": "warning"},
             )
@@ -220,17 +232,14 @@ class MarkdownSummaryExporter:
         scorecard: QualityScorecard | None = None,
         repo_name: str = "Repository",
     ) -> str:
-        sc = scorecard or ScoringService.calculate_scores(
-            file_metrics=report.file_metrics,
-            issues=report.issues,
-            reviews=report.review_comments,
-            defect_predictions=report.defect_predictions,
-        )
+        sc = scorecard or ScoringService.for_report(report)
 
         grade_badge = f"**Grade {sc.grade}** (`{sc.overall_score:.1f} / 100`)"
 
         lines = [
             f"# 🛡️ Software Quality Analysis: {repo_name}",
+            "",
+            evidence_note(report),
             "",
             f"**Overall Quality Score:** {grade_badge} &nbsp;|&nbsp; **Technical Debt:** `{sc.technical_debt_minutes}` mins",
             "",
@@ -265,7 +274,7 @@ class MarkdownSummaryExporter:
         if sc.false_positives_suppressed > 0:
             lines.extend([
                 "",
-                f"> 💡 **Triangulation Engine Note:** Suppressed `{sc.false_positives_suppressed}` false alarms on non-production test fixtures to prevent alert fatigue.",
+                f"> 💡 **Triangulation Engine Note:** Recorded `{sc.false_positives_suppressed}` heuristic review overrides.",
             ])
 
         lines.extend([
@@ -288,12 +297,7 @@ class HtmlReportExporter:
         scorecard: QualityScorecard | None = None,
         repo_name: str = "Repository",
     ) -> str:
-        sc = scorecard or ScoringService.calculate_scores(
-            file_metrics=report.file_metrics,
-            issues=report.issues,
-            reviews=report.review_comments,
-            defect_predictions=report.defect_predictions,
-        )
+        sc = scorecard or ScoringService.for_report(report)
 
         title = html.escape(repo_name)
         grade = html.escape(sc.grade)
@@ -386,6 +390,7 @@ class HtmlReportExporter:
             <button class="btn-print no-print" onclick="window.print()">Print / Save PDF</button>
         </div>
 
+        <p>{html.escape(evidence_note(report))}</p>
         <div class="hero-banner">
             <div>
                 <div style="font-size: 0.85rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin-bottom: 0.25rem;">Repository Quality Index (RQI)</div>
@@ -393,7 +398,7 @@ class HtmlReportExporter:
             </div>
             <div style="text-align: right;">
                 <div class="grade-badge grade-{grade}" style="font-size: 2rem; padding: 0.5rem 1.5rem;">Grade {grade}</div>
-                <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.5rem;">{sc.false_positives_suppressed} False Alarm(s) Suppressed</div>
+                <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.5rem;">{sc.false_positives_suppressed} review overrides</div>
             </div>
         </div>
 

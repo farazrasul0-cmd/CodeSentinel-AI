@@ -1,9 +1,7 @@
-"""Training and evaluation pipeline for Software Defect Prediction.
+"""Explicit synthetic demo training only. Never replaces the shipped model."""
 
-Evaluates Random Forest classifier on benchmark software metrics
-and serializes weights to ml_engine/serialized/defect_model_v1.joblib.
-"""
-
+from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import joblib
@@ -21,14 +19,18 @@ from ml_engine.data.nasa_promise_dataset import (
     generate_benchmark_dataset,
 )
 
-OUTPUT_DIR = Path(__file__).resolve().parent / "serialized"
-OUTPUT_MODEL_FILE = OUTPUT_DIR / "defect_model_v1.joblib"
+OUTPUT_DIR = Path(__file__).resolve().parent / "serialized" / "demo"
+OUTPUT_MODEL_FILE = OUTPUT_DIR / "rf-demo-2500-v1.joblib"
 
 
 def train_defect_model() -> dict[str, float]:
     """Trains and serializes the defect prediction model, returning test metrics."""
-    print("Generating NASA MDP / PROMISE benchmark dataset...")
-    data = generate_benchmark_dataset(n_samples=2500, defect_ratio=0.18, random_state=42)
+    if OUTPUT_MODEL_FILE.exists():
+        raise FileExistsError(OUTPUT_MODEL_FILE)
+    print("Generating synthetic demo data...")
+    data = generate_benchmark_dataset(
+        n_samples=2500, defect_ratio=0.18, random_state=42
+    )
 
     X_train, X_test, y_train, y_test = train_test_split(
         data.X, data.y, test_size=0.25, random_state=42, stratify=data.y
@@ -52,30 +54,40 @@ def train_defect_model() -> dict[str, float]:
     y_pred = clf.predict(X_test)
 
     roc_auc = float(roc_auc_score(y_test, y_pred_proba))
-    pr_auc = float(average_precision_score(y_test, y_pred_proba))
+    ap = float(average_precision_score(y_test, y_pred_proba))
     f1 = float(f1_score(y_test, y_pred))
 
-    print("\n--- Defect Prediction Model Benchmark Evaluation ---")
-    print(f"ROC-AUC: {roc_auc:.4f} (Target: >= 0.75)")
-    print(f"PR-AUC:  {pr_auc:.4f} (Target: >= 0.65)")
+    print("\n--- Synthetic demo evaluation ---")
+    print(f"ROC-AUC: {roc_auc:.4f}")
+    print(f"Average precision:  {ap:.4f}")
     print(f"F1:      {f1:.4f}")
     print("\nClassification Report:")
     print(classification_report(y_test, y_pred, target_names=["Clean", "Defective"]))
 
     # Serialize
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(
-        {
-            "model": clf,
-            "version": "rf-defect-v1.0",
-            "feature_names": FEATURE_NAMES,
-            "metrics": {"roc_auc": roc_auc, "pr_auc": pr_auc, "f1": f1},
-        },
-        OUTPUT_MODEL_FILE,
-    )
+    with OUTPUT_MODEL_FILE.open("xb") as stream:
+        joblib.dump(
+            {
+                "model": clf,
+                "version": "rf-demo-2500-v1",
+                "feature_names": FEATURE_NAMES,
+                "metrics": {"roc_auc": roc_auc, "ap": ap, "f1": f1},
+                "evidence_type": data.evidence_type,
+                "source": data.source,
+                "training_timestamp": datetime.now(UTC).isoformat(),
+                "training_libraries": {
+                    k: version(k) for k in ("numpy", "scikit-learn", "joblib")
+                },
+                "seed": 42,
+                "generated_rows": len(data.y),
+                "training_rows": len(y_train),
+            },
+            stream,
+        )
     print(f"Model saved successfully to {OUTPUT_MODEL_FILE}")
 
-    return {"roc_auc": roc_auc, "pr_auc": pr_auc, "f1": f1}
+    return {"roc_auc": roc_auc, "ap": ap, "f1": f1}
 
 
 if __name__ == "__main__":

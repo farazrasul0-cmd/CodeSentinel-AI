@@ -20,6 +20,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { api } from "../../shared/api/client";
+import { displayScore, evidenceLabel } from "../../shared/evidence";
 import { DEMO_REPORTS } from "../../shared/data/demoReports";
 import { AnalysisJob, AnalysisReport } from "../../shared/types";
 import { MethodologyModal, FeatureModalKey } from "./MethodologyModal";
@@ -62,7 +63,7 @@ const STAGES = [
   { id: "CLONING", label: "Git Sandbox", desc: "Cloning repository & verifying hooks" },
   { id: "INDEXING", label: "AST Indexing", desc: "Tree-sitter polyglot syntax extraction" },
   { id: "STATIC_ANALYSIS", label: "Static Analysis", desc: "Evaluating security rules & complexity" },
-  { id: "DEFECT_PREDICTION", label: "ML Defect Risk", desc: "TreeSHAP statistical bug forecasting" },
+  { id: "DEFECT_PREDICTION", label: "ML Defect Risk", desc: "TreeSHAP demo risk scoring" },
   { id: "AGGREGATING", label: "Quality Scorecard", desc: "Synthesizing multi-pillar health score" },
 ];
 
@@ -133,24 +134,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
 
       listenToEvents(job.id);
     } catch (err: any) {
-      // If network/offline or local fallback demo matches, provide instant demo report
-      const matchedDemo = Object.values(DEMO_REPORTS).find((d) =>
-        repoInput.toLowerCase().includes("fastapi")
-          ? d.id.includes("fastapi")
-          : repoInput.toLowerCase().includes("express")
-          ? d.id.includes("express")
-          : repoInput.toLowerCase().includes("security") || repoInput.toLowerCase().includes("fixture")
-          ? d.id.includes("security")
-          : false
-      );
-
-      if (matchedDemo) {
-        setCompletedReport(matchedDemo);
-        setIsLoading(false);
-      } else {
-        setError(err.message || "Failed to start repository analysis");
-        setIsLoading(false);
-      }
+      setError(err.message || "Scan unavailable. Select a preset to view a demonstration.");
       setLogs((prev) => [...prev, `[ERROR] ${err.message || "Analysis request failed"}`]);
     }
   };
@@ -289,7 +273,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
         <div className="text-center mb-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-pink-500/10 border border-pink-500/30 text-pink-300 text-xs font-semibold mb-4 shadow-sm backdrop-blur-md">
             <Shield className="w-3.5 h-3.5 text-pink-400" />
-            <span>CodeSentinel AI Engine &bull; Production Ready</span>
+            <span>CodeSentinel AI Engine &bull; Scanner demo · Synthetic model</span>
           </div>
 
           <h1 className="text-4xl md:text-5xl font-extrabold text-white mb-3 tracking-tight">
@@ -341,7 +325,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
             {/* Functional Example Chips */}
             <div>
               <p className="text-xs text-gray-400 mb-2 font-semibold uppercase tracking-wider">
-                Preset Repositories &amp; Test Fixtures:
+                Illustrative presets · Submit the form for a live scan
               </p>
               <div className="flex flex-wrap gap-2">
                 {EXAMPLES.map((ex) => (
@@ -449,7 +433,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
               <div>
                 <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-pink-500/15 text-pink-300 border border-pink-500/30 mb-2">
                   <Sparkles className="w-3.5 h-3.5 mr-1" />
-                  CodeSentinel Quality Report Generated
+                  {evidenceLabel(completedReport)}
                 </span>
                 <h2 className="text-2xl font-bold text-white">
                   {repoInput || "Repository Quality Scorecard"}
@@ -466,7 +450,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
                     Overall RQI
                   </div>
                   <div className="text-4xl font-black text-white mt-0.5">
-                    {Math.round(completedReport.overall_score)}
+                    {displayScore(completedReport.overall_score)}
                     <span className="text-lg font-bold text-gray-500">/100</span>
                   </div>
                 </div>
@@ -488,7 +472,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
                     ? "B"
                     : completedReport.overall_score >= 70
                     ? "C"
-                    : "D"}
+                    : completedReport.overall_score >= 60 ? "D" : "F"}
                 </div>
               </div>
             </div>
@@ -711,7 +695,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
                 TreeSHAP Defect Risk
               </h3>
               <p className="text-sm text-gray-400 leading-relaxed mb-4">
-                Statistical Random Forest ensemble trained on software engineering benchmarks with local feature attributions (&phi;<sub>i</sub>) for actionable bug mitigation.
+                Synthetic demonstration using a Random Forest and nine file metrics. TreeSHAP describes model output.
               </p>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-400 group-hover:translate-x-1 transition-transform">
                 <span>Inspect TreeSHAP Attribution Model</span>
@@ -761,7 +745,7 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
                 4-Pillar RQI Scorecard
               </h3>
               <p className="text-sm text-gray-400 leading-relaxed mb-4">
-                Multi-pillar quality calculation synthesizing Maintainability, Security, Architecture (Tarjan cycles), and Testing into calibrated letter grades.
+                Multi-pillar quality calculation synthesizing Maintainability, Security, Architecture (Tarjan cycles), and Testing into heuristic letter grades.
               </p>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400 group-hover:translate-x-1 transition-transform">
                 <span>Review Mathematical Formulas &amp; Grades</span>
@@ -779,10 +763,10 @@ export const RepositoryOnboarding: React.FC<RepositoryOnboardingProps> = ({
                 Research Validation
               </span>
               <h3 className="text-xl font-bold text-white">
-                Academic Experiment Suite (RQ1 &ndash; RQ3)
+                Fixture benchmark
               </h3>
               <p className="text-xs text-gray-400 max-w-xl">
-                Inspect empirical benchmark evaluations on ground-truth corpora, measuring triangulation accuracy, 80% LOC effort-reduction, and false-positive suppression.
+                Explore hand-authored labels and oracle ordering. Empirical results are unavailable.
               </p>
             </div>
             <button

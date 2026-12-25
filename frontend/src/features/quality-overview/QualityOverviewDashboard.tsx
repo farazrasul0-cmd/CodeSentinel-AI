@@ -28,6 +28,7 @@ import {
 } from "recharts";
 import { AnalysisReport, ShapExplanation } from "../../shared/types";
 import { CodeReviewViewer } from "../review/CodeReviewViewer";
+import { displayScore, evidenceLabel } from "../../shared/evidence";
 import { ExportReportModal } from "./ExportReportModal";
 import { RadarScorecardViewer } from "./RadarScorecardViewer";
 
@@ -74,8 +75,8 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
   const overallGrade = getGrade(report.overall_score);
 
   const trendData = useMemo(() => {
-    const data = [...mockTrendData];
-    data[data.length - 1].score = Math.round(report.overall_score);
+    const data = mockTrendData.map(point => ({ ...point }));
+    data[data.length - 1].score = report.overall_score;
     return data;
   }, [report.overall_score]);
 
@@ -142,7 +143,7 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
         <div>
           <div className="flex items-center space-x-2 mb-1">
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              Static Analysis Complete
+              {evidenceLabel(report)}
             </span>
             {report.summary_metadata?.project_types && (
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
@@ -152,7 +153,7 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
           </div>
           <h2 className="text-xl font-bold text-white">Quality Assessment Report</h2>
           <p className="text-xs text-slate-400">
-            Total Files: {report.total_files} | SLOC: {report.total_lines_of_code} | Functions: {report.total_functions} | Tech Debt: {report.technical_debt_minutes} min ({Math.round(report.technical_debt_minutes / 60)}h)
+            Stored {report.summary_metadata?.scoring_version ?? "legacy"} · {report.created_at} · Total Files: {report.total_files} | SLOC: {report.total_lines_of_code} | Functions: {report.total_functions} | Tech Debt: {report.technical_debt_minutes} min ({Math.round(report.technical_debt_minutes / 60)}h)
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -204,7 +205,7 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
               <span className={`text-4xl font-black ${overallGrade.color}`}>
-                {Math.round(report.overall_score)}
+                {displayScore(report.overall_score)}
               </span>
               <span className="text-xs font-bold text-slate-400">/ 100</span>
               <span className={`text-xs px-2 py-0.5 mt-1 rounded font-bold ${overallGrade.bg} ${overallGrade.color}`}>
@@ -213,7 +214,7 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
             </div>
           </div>
           <p className="text-xs text-slate-400 mt-4 max-w-xs">
-            Composite rating calculated from static code metrics, architectural violations, security patterns, and ML defect risk.
+            Stored scan estimate from static code metrics, architectural violations, security patterns, and ML defect risk.
           </p>
         </div>
 
@@ -324,7 +325,7 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl">
         <div className="flex items-center space-x-2 mb-4">
           <TrendingUp className="w-5 h-5 text-indigo-400" />
-          <h3 className="text-base font-bold text-white">Quality Score Trend Across Revisions</h3>
+          <h3 className="text-base font-bold text-white">Illustrative history • Only the last point uses this report</h3>
         </div>
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -550,7 +551,7 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Predicts future defect proneness based on NASA MDP & PROMISE software benchmarks, explaining key risk drivers.
+                Uncalibrated demo scores. TreeSHAP describes feature contributions to the model output, without causal interpretation.
               </p>
             </div>
             <div className="flex items-center space-x-2 text-xs text-slate-400 font-mono bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-800">
@@ -695,7 +696,7 @@ export const QualityOverviewDashboard: React.FC<QualityOverviewDashboardProps> =
                       <div className="flex items-center space-x-4">
                         <div className="text-right">
                           <div className="flex items-baseline space-x-1">
-                            <span className="text-xs text-slate-400 font-medium">Defect Probability:</span>
+                            <span className="text-xs text-slate-400 font-medium">Demo risk score:</span>
                             <span
                               className={`text-sm font-black ${
                                 dp.risk_tier === "CRITICAL"

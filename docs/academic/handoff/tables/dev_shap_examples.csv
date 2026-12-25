@@ -1,0 +1,7 @@
+run_id,evidence_scope,dataset_id,fold,row_id,case_type,true_target,pred_target,rf_score,base_value,top_contributions
+phase07-dev-v2,development_only,kc1,2,kc1:v1:row:000290,true_positive,1,1,0.915,0.15363067807768266,total_Opnd=+0.0756; d=+0.0713; lOBlank=+0.0632; v=+0.0584; n=+0.0573
+phase07-dev-v2,development_only,kc1,5,kc1:v1:row:001409,false_positive,0,1,0.8,0.15367588932806328,uniq_Op=+0.0579; total_Opnd=+0.0511; i=+0.0502; n=+0.0479; loc=+0.0465
+phase07-dev-v2,development_only,kc1,2,kc1:v1:row:000028,false_negative,1,0,0.0,0.15363067807768266,i=-0.0300; total_Opnd=-0.0276; lOBlank=+0.0214; n=-0.0196; v=-0.0167
+phase07-dev-v2,development_only,jm1,6,jm1:v1:row:001371,true_positive,1,1,1.0,0.1935987748851454,loc=+0.2369; branchCount=+0.1247; iv(g)=+0.1021; v(g)=+0.0912; ev(g)=+0.0669
+phase07-dev-v2,development_only,jm1,3,jm1:v1:row:004373,false_positive,0,1,0.905,0.19359877488514549,loc=+0.1982; branchCount=+0.1215; iv(g)=+0.1022; v(g)=+0.0970; ev(g)=+0.0614
+phase07-dev-v2,development_only,jm1,5,jm1:v1:row:000175,false_negative,1,0,0.0,0.19359877488514543,loc=-0.0423; lOBlank=-0.0321; v=-0.0229; lOCode=-0.0145; t=-0.0138

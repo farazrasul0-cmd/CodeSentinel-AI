@@ -1,0 +1,29 @@
+run_id,dataset_id,protocol_id,model_id,display_name,mean_fit_time_s,mean_pred_time_s,total_fit_time_s,total_pred_time_s
+phase05-dev,kc1,group_cv,M0_DummyPrior,Dummy (Prior),0.006921,0.00055,0.069205,0.005496
+phase05-dev,kc1,group_cv,M1_DecisionTree,Decision Tree (Entropy),0.014826,0.00112,0.148257,0.011205
+phase05-dev,kc1,group_cv,M2_GaussianNB,Gaussian Naive Bayes,0.004513,0.001081,0.045131,0.010806
+phase05-dev,kc1,group_cv,M3_KNN5,"k-NN (k=5, Scaled)",0.006375,0.024808,0.063748,0.248076
+phase05-dev,kc1,group_cv,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",0.053502,0.017687,0.535015,0.176869
+phase05-dev,kc1,group_cv,M5_RandomForest,Random Forest (200),0.512309,0.035495,5.123089,0.354954
+phase05-dev,kc1,group_cv,M6_AdaBoost,AdaBoost (100 Stumps),0.257692,0.032144,2.576924,0.321439
+phase05-dev,kc1,conventional_cv,M0_DummyPrior,Dummy (Prior),0.00335,0.000563,0.033497,0.005629
+phase05-dev,kc1,conventional_cv,M1_DecisionTree,Decision Tree (Entropy),0.013684,0.000987,0.136838,0.009871
+phase05-dev,kc1,conventional_cv,M2_GaussianNB,Gaussian Naive Bayes,0.004433,0.001103,0.044335,0.011029
+phase05-dev,kc1,conventional_cv,M3_KNN5,"k-NN (k=5, Scaled)",0.005295,0.015698,0.052949,0.156975
+phase05-dev,kc1,conventional_cv,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",0.043439,0.014599,0.434385,0.145985
+phase05-dev,kc1,conventional_cv,M5_RandomForest,Random Forest (200),0.485868,0.034772,4.858682,0.347717
+phase05-dev,kc1,conventional_cv,M6_AdaBoost,AdaBoost (100 Stumps),0.246538,0.030367,2.465382,0.303667
+phase05-dev,jm1,group_cv,M0_DummyPrior,Dummy (Prior),0.013899,0.000711,0.138992,0.007108
+phase05-dev,jm1,group_cv,M1_DecisionTree,Decision Tree (Entropy),0.105859,0.001266,1.05859,0.012657
+phase05-dev,jm1,group_cv,M2_GaussianNB,Gaussian Naive Bayes,0.021376,0.001694,0.213764,0.016939
+phase05-dev,jm1,group_cv,M3_KNN5,"k-NN (k=5, Scaled)",0.025748,0.025152,0.257478,0.251523
+phase05-dev,jm1,group_cv,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",1.911665,0.48479,19.116655,4.847901
+phase05-dev,jm1,group_cv,M5_RandomForest,Random Forest (200),2.481471,0.075901,24.814714,0.759007
+phase05-dev,jm1,group_cv,M6_AdaBoost,AdaBoost (100 Stumps),0.958651,0.047182,9.586513,0.471824
+phase05-dev,jm1,conventional_cv,M0_DummyPrior,Dummy (Prior),0.016443,0.00084,0.164429,0.008397
+phase05-dev,jm1,conventional_cv,M1_DecisionTree,Decision Tree (Entropy),0.109622,0.001417,1.096222,0.014174
+phase05-dev,jm1,conventional_cv,M2_GaussianNB,Gaussian Naive Bayes,0.019069,0.001552,0.19069,0.015524
+phase05-dev,jm1,conventional_cv,M3_KNN5,"k-NN (k=5, Scaled)",0.026706,0.0238,0.267062,0.237996
+phase05-dev,jm1,conventional_cv,M4_RBF_SVC,"RBF SVC (C=1, Scaled)",1.739667,0.454257,17.396667,4.542566
+phase05-dev,jm1,conventional_cv,M5_RandomForest,Random Forest (200),2.506225,0.078221,25.062254,0.782207
+phase05-dev,jm1,conventional_cv,M6_AdaBoost,AdaBoost (100 Stumps),0.894119,0.040823,8.941188,0.408228

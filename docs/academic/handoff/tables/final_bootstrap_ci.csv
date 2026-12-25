@@ -1,0 +1,13 @@
+run_id,evidence_scope,dataset_id,metric_name,point_estimate,ci_low_95,ci_high_95,attempted_draws,valid_draws,invalid_reasons
+phase11-final-v1,final_holdout,kc1,m5_average_precision,0.471181,0.35740275,0.6015221000000001,1000,1000,none
+phase11-final-v1,final_holdout,kc1,dummy_average_precision,0.154028,0.09015015,0.24852287499999998,1000,1000,none
+phase11-final-v1,final_holdout,kc1,selected_minus_dummy_ap,0.317153,0.18486485,0.4549707249999999,1000,1000,none
+phase11-final-v1,final_holdout,kc1,rf_score_per_loc_recall_20,0.4307692307692308,0.31247438524590165,0.5370439469320066,1000,1000,none
+phase11-final-v1,final_holdout,kc1,smallest_first_recall_20,0.3384615384615385,0.20270270270270271,0.44645206766917295,1000,1000,none
+phase11-final-v1,final_holdout,kc1,rf_score_per_loc_minus_smallest_first_recall_at_20pct,0.09230769230769231,-0.06782583284628871,0.26321957236842103,1000,1000,none
+phase11-final-v1,final_holdout,jm1,m5_average_precision,0.39913,0.34969327499999997,0.44567402500000003,1000,1000,none
+phase11-final-v1,final_holdout,jm1,dummy_average_precision,0.193756,0.16327424999999998,0.224449525,1000,1000,none
+phase11-final-v1,final_holdout,jm1,selected_minus_dummy_ap,0.20537399999999997,0.16118142500000004,0.25275845,1000,1000,none
+phase11-final-v1,final_holdout,jm1,rf_score_per_loc_recall_20,0.36492890995260663,0.3184023066485753,0.4144776957637997,1000,1000,none
+phase11-final-v1,final_holdout,jm1,smallest_first_recall_20,0.3341232227488152,0.28222636165944603,0.38839333614347027,1000,1000,none
+phase11-final-v1,final_holdout,jm1,rf_score_per_loc_minus_smallest_first_recall_at_20pct,0.030805687203791454,-0.02002083333333335,0.0802027879918775,1000,1000,none
