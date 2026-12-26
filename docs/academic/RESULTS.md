@@ -1,6 +1,6 @@
 # Static Aggregate Study Results (Clean-Clone Reference)
 
-This page summarizes the verified aggregate findings of the **CodeSentinel Web Data Mining** study so readers can inspect the results in a clean clone without requiring the two ignored SQLite research warehouses (`research_warehouse.db` and `research_final_warehouse.db`).
+This page summarizes the verified aggregate findings of the **CodeSentinel Web Data Mining** study so readers can inspect the results in a clean clone without requiring the two ignored SQLite research warehouses (`research_warehouse.sqlite3` and `final_test_warehouse.sqlite3`).
 
 All numbers below come directly from the versioned aggregate tables in [docs/academic/handoff/tables/](handoff/tables/) and [docs/academic/handoff/figures/](handoff/figures/). The nine-feature file scanner and synthetic fixture demo are excluded from all 21-predictor empirical results.
 

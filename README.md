@@ -55,7 +55,7 @@ CodeSentinel combines two strictly separated scopes inside one repository:
 
 ## Clean Clone vs. Privately Populated Demo
 
-Raw ARFF files, run directories (`research/runs/`), and the two SQLite analytical warehouses (`research_warehouse.db` and `research_final_warehouse.db`) are intentionally excluded from public Git.
+Raw ARFF files, run directories (`research/runs/`), and the two SQLite analytical warehouses (`research_warehouse.sqlite3` and `final_test_warehouse.sqlite3`) are intentionally excluded from public Git.
 
 | Capability | Public Clean Clone | Privately Populated Demo (With Local Warehouses) |
 | :--- | :--- | :--- |
@@ -96,7 +96,7 @@ Open **`http://localhost:5173`** in your browser (`http://127.0.0.1:8000/docs` f
 
 ### Troubleshooting
 
-- **Research tab shows unavailable evidence on a clean clone:** This is expected because the SQLite warehouses are not committed. Inspect [docs/academic/RESULTS.md](docs/academic/RESULTS.md) or point `CODESENTINEL_RESEARCH_DB_PATH` / `CODESENTINEL_RESEARCH_FINAL_DB_PATH` to authorized local read-only copies per [OFFLINE_DEMO_GUIDE.md](docs/academic/handoff/OFFLINE_DEMO_GUIDE.md).
+- **Research tab shows unavailable evidence on a clean clone:** This is expected because the SQLite warehouses are not committed. Inspect [docs/academic/RESULTS.md](docs/academic/RESULTS.md) or point `CODESENTINEL_RESEARCH_DB_PATH` / `CODESENTINEL_FINAL_RESEARCH_DB_PATH` to authorized local read-only copies per [OFFLINE_DEMO_GUIDE.md](docs/academic/handoff/OFFLINE_DEMO_GUIDE.md).
 - **`ModuleNotFoundError: No module named 'matplotlib'` when running `research/tests`:** Install `requirements-dev.txt` (`pip install -c constraints-py312.txt -r requirements.txt -r requirements-dev.txt`).
 - **Docker Compose (optional):** `docker compose up -d --build` (FastAPI `:8000`, Vite `:5173`, Qdrant `:6333`).
 
